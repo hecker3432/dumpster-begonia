@@ -47,8 +47,16 @@ jobs:
       - name: Extra disk cleanup & prepare build directory
         run: |
           set -e
-          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/android || true
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/android \
+            /opt/hostedtoolcache /usr/share/swift /usr/local/julia* /usr/local/share/powershell \
+            /usr/lib/google-cloud-sdk /opt/az /usr/share/miniconda /usr/local/aws-cli || true
+          sudo apt-get purge -y '^azure-cli.*' '^google-cloud-.*' '^powershell.*' \
+            '^firefox.*' '^google-chrome.*' '^microsoft-edge.*' '^snapd.*' || true
+          sudo apt-get autoremove -y --purge || true
+          sudo apt-get clean
           sudo docker system prune -af || true
+          sudo journalctl --vacuum-time=1s || true
+
           # Pick the filesystem with the most free space (/ vs /mnt)
           ROOT_AVAIL=$(df -BG --output=avail / | tail -1 | tr -dc '0-9')
           MNT_AVAIL=$(df -BG --output=avail /mnt | tail -1 | tr -dc '0-9')
@@ -62,23 +70,6 @@ jobs:
           sudo chown -R "$(whoami):$(whoami)" "${TARGET_DIR}"
           echo "ROM_DIR=${TARGET_DIR}" >> "${GITHUB_ENV}"
           df -h
-
-      - name: Setup 16GB Swapfile (prevent OOM on 16GB RAM)
-        run: |
-          set -e
-          sudo swapoff -a || true
-          MNT_AVAIL=$(df -BG --output=avail /mnt | tail -1 | tr -dc '0-9')
-          if [ "${MNT_AVAIL}" -ge 17 ]; then
-            SWAP_PATH="/mnt/swapfile"
-          else
-            SWAP_PATH="/swapfile"
-          fi
-          sudo fallocate -l 16G "${SWAP_PATH}"
-          sudo chmod 600 "${SWAP_PATH}"
-          sudo mkswap "${SWAP_PATH}"
-          sudo swapon "${SWAP_PATH}"
-          sudo sysctl vm.swappiness=60
-          free -h
 
       - name: Install Android build dependencies & repo tool
         run: |
@@ -98,15 +89,28 @@ jobs:
           git config --global user.email "ci@dumpuseros.local"
           git config --global color.ui false
 
-      - name: Shallow sync AOSP source
+      - name: Shallow sync AOSP source (linux-only, trimmed)
         working-directory: ${{ env.ROM_DIR }}
         run: |
           set -e
           repo init -u https://android.googlesource.com/platform/manifest \
             -b "${{ inputs.aosp_branch }}" \
             --depth=1 \
-            --git-lfs
+            -p linux
+
+          mkdir -p .repo/local_manifests
+          cat <<'EOF' > .repo/local_manifests/trim.xml
+<?xml version="1.0" encoding="UTF-8"?>
+<manifest>
+  <remove-project name="platform/cts" />
+  <remove-project name="platform/developers/demos" />
+  <remove-project name="platform/developers/samples" />
+  <remove-project name="platform/pdk" />
+</manifest>
+EOF
+
           repo sync -c --no-clone-bundle --no-tags --optimized-fetch -j"$(nproc --all)"
+          df -h
 
       - name: Clone begonia device, vendor, kernel, and MediaTek trees
         working-directory: ${{ env.ROM_DIR }}
@@ -134,6 +138,29 @@ jobs:
           set -e
           rm -rf .repo
           df -h
+
+      - name: Setup Swapfile on /mnt (or /) after .repo cleanup
+        run: |
+          set -e
+          sudo swapoff -a || true
+          MNT_AVAIL=$(df -BG --output=avail /mnt | tail -1 | tr -dc '0-9')
+          if [ "${MNT_AVAIL}" -ge 17 ]; then
+            SWAP_PATH="/mnt/swapfile"
+            SWAP_SIZE="16G"
+          elif [ "${MNT_AVAIL}" -ge 10 ]; then
+            SWAP_PATH="/mnt/swapfile"
+            SWAP_SIZE="$((MNT_AVAIL - 1))G"
+          else
+            SWAP_PATH="/swapfile"
+            SWAP_SIZE="12G"
+          fi
+          echo "Creating ${SWAP_SIZE} swapfile at ${SWAP_PATH}"
+          sudo fallocate -l "${SWAP_SIZE}" "${SWAP_PATH}"
+          sudo chmod 600 "${SWAP_PATH}"
+          sudo mkswap "${SWAP_PATH}"
+          sudo swapon "${SWAP_PATH}"
+          sudo sysctl vm.swappiness=60
+          free -h
 
       - name: Compile dumpuseros for begonia
         working-directory: ${{ env.ROM_DIR }}
