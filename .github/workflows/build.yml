@@ -51,7 +51,9 @@ jobs:
             /opt/hostedtoolcache /usr/share/swift /usr/local/julia* /usr/local/share/powershell \
             /usr/lib/google-cloud-sdk /opt/az /usr/share/miniconda /usr/local/aws-cli || true
           sudo apt-get purge -y '^azure-cli.*' '^google-cloud-.*' '^powershell.*' \
-            '^firefox.*' '^google-chrome.*' '^microsoft-edge.*' '^snapd.*' || true
+            '^firefox.*' '^google-chrome.*' '^microsoft-edge.*' '^snapd.*' \
+            '^mysql.*' '^postgresql.*' '^mongodb.*' '^temurin.*' '^dotnet.*' || true
+          sudo rm -rf /usr/lib/jvm/* /usr/local/share/chromium /usr/local/bin/minikube /usr/local/bin/kubectl || true
           sudo apt-get autoremove -y --purge || true
           sudo apt-get clean
           sudo docker system prune -af || true
@@ -89,7 +91,7 @@ jobs:
           git config --global user.email "ci@dumpuseros.local"
           git config --global color.ui false
 
-      - name: Shallow sync AOSP source (linux-only, trimmed)
+      - name: Shallow sync AOSP source (linux-only)
         working-directory: ${{ env.ROM_DIR }}
         run: |
           set -e
@@ -97,19 +99,6 @@ jobs:
             -b "${{ inputs.aosp_branch }}" \
             --depth=1 \
             -p linux
-
-          mkdir -p .repo/local_manifests
-          {
-            echo '<?xml version="1.0" encoding="UTF-8"?>'
-            echo '<manifest>'
-            for proj in platform/cts platform/developers/demos platform/developers/samples platform/pdk platform/test/vts; do
-              if grep -q "name=\"${proj}\"" .repo/manifests/default.xml; then
-                echo "  <remove-project name=\"${proj}\" />"
-              fi
-            done
-            echo '</manifest>'
-          } > .repo/local_manifests/trim.xml
-          cat .repo/local_manifests/trim.xml
 
           repo sync -c --no-clone-bundle --no-tags --optimized-fetch -j"$(nproc --all)"
           df -h
