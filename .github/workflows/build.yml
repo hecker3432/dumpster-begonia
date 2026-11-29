@@ -1,0 +1,174 @@
+name: Build dumpuseros for begonia
+
+on:
+  workflow_dispatch:
+    inputs:
+      aosp_branch:
+        description: 'AOSP branch/tag to sync (Android 16)'
+        required: true
+        default: 'android-16.0.0_r1'
+        type: string
+      build_type:
+        description: 'Build variant'
+        required: true
+        default: 'userdebug'
+        type: choice
+        options:
+          - userdebug
+          - user
+          - eng
+      release_tag:
+        description: 'GitHub Release tag (auto-generated if empty)'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build dumpuseros (begonia / AOSP 16)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 360
+
+    env:
+      ROM_NAME: dumpuseros
+      DEVICE: begonia
+      ROM_DIR: /mnt/rom
+      CCACHE_DIR: /mnt/ccache
+
+    steps:
+      - name: Checkout CI repository
+        uses: actions/checkout@v4
+
+      - name: Maximize free disk space
+        uses: rokibhasansagar/slimhub_actions@main
+
+      - name: Extra disk cleanup & prepare /mnt/rom
+        run: |
+          set -e
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/android || true
+          sudo docker system prune -af || true
+          sudo mkdir -p "${ROM_DIR}" "${CCACHE_DIR}"
+          sudo chown -R "$(whoami):$(whoami)" "${ROM_DIR}" "${CCACHE_DIR}"
+          df -h
+
+      - name: Setup 16GB Swapfile (prevent OOM on 16GB RAM)
+        run: |
+          set -e
+          sudo swapoff -a || true
+          sudo fallocate -l 16G /swapfile
+          sudo chmod 600 /swapfile
+          sudo mkswap /swapfile
+          sudo swapon /swapfile
+          sudo sysctl vm.swappiness=60
+          free -h
+
+      - name: Install Android build dependencies & repo tool
+        run: |
+          set -e
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            bc bison build-essential ccache curl flex g++-multilib gcc-multilib \
+            git git-lfs gnupg gperf imagemagick lib32ncurses5-dev lib32readline-dev \
+            lib32z1-dev libelf-dev liblz4-tool libncurses5 libncurses5-dev \
+            libsdl1.2-dev libssl-dev libxml2 libxml2-utils lzop pngcrush \
+            rsync schedtool squashfs-tools xsltproc zip zlib1g-dev \
+            python3 python-is-python3 patchelf zstd
+          sudo mkdir -p /usr/local/bin
+          sudo curl -sL https://storage.googleapis.com/git-repo-downloads/repo -o /usr/local/bin/repo
+          sudo chmod a+x /usr/local/bin/repo
+          git config --global user.name "dumpuseros-ci"
+          git config --global user.email "ci@dumpuseros.local"
+          git config --global color.ui false
+
+      - name: Shallow sync AOSP source
+        working-directory: ${{ env.ROM_DIR }}
+        run: |
+          set -e
+          repo init -u https://android.googlesource.com/platform/manifest \
+            -b "${{ inputs.aosp_branch }}" \
+            --depth=1 \
+            --git-lfs
+          repo sync -c --no-clone-bundle --no-tags --optimized-fetch -j"$(nproc --all)"
+
+      - name: Clone begonia device, vendor, kernel, and MediaTek trees
+        working-directory: ${{ env.ROM_DIR }}
+        run: |
+          set -e
+          rm -rf device/redmi/begonia vendor/redmi/begonia kernel/xiaomi/mt6785 \
+                 hardware/mediatek hardware/xiaomi device/mediatek/sepolicy_vndr
+
+          git clone --depth=1 -b avium-16.2 https://github.com/WuXing90/device_redmi_begonia.git device/redmi/begonia
+          git clone --depth=1 -b avium-16.2 https://github.com/WuXing90/vendor_redmi_begonia.git vendor/redmi/begonia
+          git clone --depth=1 -b Suzaku-bka https://github.com/WuXing90/begonia_kernel_dev.git kernel/xiaomi/mt6785
+          git clone --depth=1 -b bka https://github.com/WuXing90/hardware_mediatek.git hardware/mediatek
+          git clone --depth=1 -b lineage-23.0 https://github.com/WuXing90/hardware_xiaomi.git hardware/xiaomi
+          git clone --depth=1 -b lineage-23.2 https://github.com/LineageOS/android_device_mediatek_sepolicy_vndr.git device/mediatek/sepolicy_vndr
+
+      - name: Adapt begonia trees for dumpuseros (Pure AOSP 16)
+        run: |
+          set -e
+          chmod +x "${GITHUB_WORKSPACE}/scripts/adapt_trees.sh"
+          "${GITHUB_WORKSPACE}/scripts/adapt_trees.sh" "${ROM_DIR}" "${ROM_NAME}"
+
+      - name: Reclaim .repo space before compilation
+        working-directory: ${{ env.ROM_DIR }}
+        run: |
+          set -e
+          rm -rf .repo
+          df -h
+
+      - name: Compile dumpuseros for begonia
+        working-directory: ${{ env.ROM_DIR }}
+        run: |
+          set -e
+          export USE_CCACHE=1
+          export CCACHE_EXEC=/usr/bin/ccache
+          ccache -M 10G
+
+          set +u
+          source build/envsetup.sh
+          # Android 16 trunk-stable lunch target (e.g., bp2a), with fallback
+          if ! lunch "${ROM_NAME}_${DEVICE}-bp2a-${{ inputs.build_type }}"; then
+            lunch "${ROM_NAME}_${DEVICE}-${{ inputs.build_type }}"
+          fi
+          set -u
+
+          export BUILD_DISPLAY_ID="dumpuseros-16-$(date +%Y%m%d)"
+          m -j"$(nproc --all)" otapackage || m -j"$(nproc --all)" bacon
+
+      - name: Locate build artifacts
+        id: artifacts
+        working-directory: ${{ env.ROM_DIR }}
+        run: |
+          set -e
+          OUT_DIR="out/target/product/${DEVICE}"
+          ls -lh "${OUT_DIR}"/*.zip "${OUT_DIR}"/*.img || true
+          ZIP_FILE=$(ls -t "${OUT_DIR}"/*.zip | head -n 1 || true)
+          if [ -z "${ZIP_FILE}" ]; then
+            echo "ERROR: No flashable .zip found in ${OUT_DIR}"
+            exit 1
+          fi
+          echo "zip_path=${ROM_DIR}/${ZIP_FILE}" >> "${GITHUB_OUTPUT}"
+          TAG="${{ inputs.release_tag }}"
+          if [ -z "${TAG}" ]; then
+            TAG="dumpuseros-${DEVICE}-$(date +%Y%m%d-%H%M)"
+          fi
+          echo "release_tag=${TAG}" >> "${GITHUB_OUTPUT}"
+
+      - name: Upload ROM to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.artifacts.outputs.release_tag }}
+          name: "dumpuseros for begonia (${{ steps.artifacts.outputs.release_tag }})"
+          body: |
+            Automated **dumpuseros** (Pure AOSP Android 16) build for **Xiaomi Redmi Note 8 Pro (`begonia`)**.
+            - **AOSP Branch:** `${{ inputs.aosp_branch }}`
+            - **Build Type:** `${{ inputs.build_type }}`
+            - **Commit:** `${{ github.sha }}`
+          files: |
+            ${{ steps.artifacts.outputs.zip_path }}
+            ${{ env.ROM_DIR }}/out/target/product/begonia/boot.img
+            ${{ env.ROM_DIR }}/out/target/product/begonia/recovery.img
