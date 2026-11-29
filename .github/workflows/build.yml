@@ -158,6 +158,9 @@ jobs:
         run: |
           set -e
           export USE_CCACHE=0
+          export GOMEMLIMIT=10GiB
+          export GOGC=50
+          export _JAVA_OPTIONS="-Xmx6g"
 
           set +u
           source build/envsetup.sh
@@ -174,7 +177,7 @@ jobs:
           set -u
 
           export BUILD_DISPLAY_ID="dumpuseros-16-$(date +%Y%m%d)"
-          m -j"$(nproc --all)" otapackage
+          m -j3 otapackage
 
       - name: Locate build artifacts
         id: artifacts
