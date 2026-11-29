@@ -100,7 +100,14 @@ if [ -f "${MTK_SEPOLICY_MK}" ]; then
   sed -i '/device\/lineage\/sepolicy/d' "${MTK_SEPOLICY_MK}"
 fi
 
-# 6. Print adapted files for verification
+# 6. Strip LineageOS-only generated_kernel_headers from Android.bp in hardware/xiaomi & hardware/mediatek
+for dir in hardware/xiaomi hardware/mediatek device/redmi/begonia vendor/redmi/begonia; do
+  if [ -d "${ROM_DIR}/${dir}" ]; then
+    find "${ROM_DIR}/${dir}" -name 'Android.bp' -exec sed -i '/"generated_kernel_headers"/d' {} +
+  fi
+done
+
+# 7. Print adapted files for verification
 echo "==> Adaptation complete:"
 cat "${DEVICE_DIR}/AndroidProducts.mk"
 echo "--- ${ROM_NAME}_begonia.mk (tail) ---"
