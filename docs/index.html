@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>dumpuseros — Redmi Note 8 Pro (begonia)</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="container">
+    <nav class="nav">
+      <span class="brand">dumpuseros</span>
+      <div class="nav-links">
+        <a href="#specs">Specs</a>
+        <a href="#install">Install</a>
+        <a href="https://github.com/hecker3432/dumpster-begonia" target="_blank" rel="noopener">GitHub</a>
+      </div>
+    </nav>
+
+    <section class="hero">
+      <span class="badge">Android 16 &bull; Pure AOSP &bull; Vanilla</span>
+      <h1>dumpuseros for <code>begonia</code></h1>
+      <p class="subtitle">
+        A clean, minimal, Pure AOSP Android 16 build for the Xiaomi Redmi Note 8 Pro
+        (<code>mt6785</code>), compiled automatically via GitHub Actions.
+      </p>
+      <div class="actions">
+        <a id="download-btn" class="btn primary" href="https://github.com/hecker3432/dumpster-begonia/releases" target="_blank" rel="noopener">
+          Download Latest Build
+        </a>
+        <a class="btn secondary" href="https://github.com/hecker3432/dumpster-begonia/actions" target="_blank" rel="noopener">
+          Build Status
+        </a>
+      </div>
+      <p id="release-meta" class="meta">Checking latest GitHub Release...</p>
+    </section>
+  </header>
+
+  <main class="container">
+    <section id="specs" class="grid">
+      <div class="card">
+        <h3>ROM Base</h3>
+        <p>Pure AOSP (Android 16 / <code>android-16.0.0_r1</code>), Vanilla (no preinstalled GMS).</p>
+      </div>
+      <div class="card">
+        <h3>Device</h3>
+        <p>Xiaomi Redmi Note 8 Pro (<code>begonia</code>) &bull; MediaTek Helio G90T (<code>mt6785</code>).</p>
+      </div>
+      <div class="card">
+        <h3>CI/CD</h3>
+        <p>Built from source on GitHub Actions and published directly to GitHub Releases.</p>
+      </div>
+    </section>
+
+    <section id="install" class="card install">
+      <h2>Basic Flashing Guide</h2>
+      <ol>
+        <li>Ensure your bootloader is unlocked and a compatible custom recovery is installed.</li>
+        <li>Download the latest <code>dumpuseros</code> flashable <code>.zip</code> from Releases.</li>
+        <li>Reboot to recovery and wipe <strong>Data / Cache</strong> (format data if coming from another ROM).</li>
+        <li>Flash the ROM zip (via <code>adb sideload &lt;rom&gt;.zip</code> or recovery storage).</li>
+        <li><em>Optional:</em> Flash an Android 16 GApps package if you want Google services.</li>
+        <li>Reboot to system and enjoy!</li>
+      </ol>
+    </section>
+  </main>
+
+  <footer class="container footer">
+    <p>dumpuseros &bull; <a href="https://github.com/hecker3432/dumpster-begonia" target="_blank" rel="noopener">hecker3432/dumpster-begonia</a></p>
+  </footer>
+
+  <script>
+    (async () => {
+      const btn = document.getElementById('download-btn');
+      const meta = document.getElementById('release-meta');
+      try {
+        const res = await fetch('https://api.github.com/repos/hecker3432/dumpster-begonia/releases/latest');
+        if (!res.ok) throw new Error('No release yet');
+        const data = await res.json();
+        const zip = (data.assets || []).find(a => a.name.endsWith('.zip'));
+        if (zip) {
+          btn.href = zip.browser_download_url;
+          btn.textContent = `Download ${zip.name}`;
+          const mb = (zip.size / (1024 * 1024)).toFixed(0);
+          meta.textContent = `Latest: ${data.tag_name} (${mb} MB)`;
+        } else {
+          meta.textContent = `Latest tag: ${data.tag_name} (no .zip asset yet)`;
+        }
+      } catch {
+        meta.textContent = 'No published release yet — check Build Status for progress.';
+      }
+    })();
+  </script>
+</body>
+</html>
