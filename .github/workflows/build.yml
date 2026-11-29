@@ -172,10 +172,16 @@ jobs:
 
           set +u
           source build/envsetup.sh
-          # Android 16 trunk-stable lunch target (e.g., bp2a), with fallback
-          if ! lunch "${ROM_NAME}_${DEVICE}-bp2a-${{ inputs.build_type }}"; then
-            lunch "${ROM_NAME}_${DEVICE}-${{ inputs.build_type }}"
-          fi
+          # Auto-detect Android 16 trunk-stable release config (e.g., bp2a, bp1a, trunk_staging)
+          REL_CFG=""
+          for candidate in bp2a bp1a ap4a trunk_staging; do
+            if [ -f "build/release/build_config/${candidate}.scl" ] || [ -d "build/release/aconfig/${candidate}" ]; then
+              REL_CFG="${candidate}"
+              break
+            fi
+          done
+          echo "Using release config: ${REL_CFG:-bp2a}"
+          lunch "${ROM_NAME}_${DEVICE}-${REL_CFG:-bp2a}-${{ inputs.build_type }}"
           set -u
 
           export BUILD_DISPLAY_ID="dumpuseros-16-$(date +%Y%m%d)"

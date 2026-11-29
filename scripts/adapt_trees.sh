@@ -94,8 +94,13 @@ fi
 # 4. Remove Lineage-only overlay directory if present
 rm -rf "${DEVICE_DIR}/overlay-lineage"
 
-# 5. Disable broken/non-AOSP Android.bp or Android.mk entries if needed
-# Ensure no duplicate Soong namespace issues
+# 5. Strip LineageOS-only sepolicy include from device/mediatek/sepolicy_vndr/SEPolicy.mk
+MTK_SEPOLICY_MK="${ROM_DIR}/device/mediatek/sepolicy_vndr/SEPolicy.mk"
+if [ -f "${MTK_SEPOLICY_MK}" ]; then
+  sed -i '/device\/lineage\/sepolicy/d' "${MTK_SEPOLICY_MK}"
+fi
+
+# 6. Print adapted files for verification
 echo "==> Adaptation complete:"
 cat "${DEVICE_DIR}/AndroidProducts.mk"
 echo "--- ${ROM_NAME}_begonia.mk (tail) ---"
