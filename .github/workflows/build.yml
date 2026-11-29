@@ -35,8 +35,7 @@ jobs:
     env:
       ROM_NAME: dumpuseros
       DEVICE: begonia
-      ROM_DIR: /mnt/rom
-      CCACHE_DIR: /mnt/ccache
+      ROM_DIR: /rom
 
     steps:
       - name: Checkout CI repository
@@ -45,23 +44,39 @@ jobs:
       - name: Maximize free disk space
         uses: rokibhasansagar/slimhub_actions@main
 
-      - name: Extra disk cleanup & prepare /mnt/rom
+      - name: Extra disk cleanup & prepare build directory
         run: |
           set -e
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/android || true
           sudo docker system prune -af || true
-          sudo mkdir -p "${ROM_DIR}" "${CCACHE_DIR}"
-          sudo chown -R "$(whoami):$(whoami)" "${ROM_DIR}" "${CCACHE_DIR}"
+          # Pick the filesystem with the most free space (/ vs /mnt)
+          ROOT_AVAIL=$(df -BG --output=avail / | tail -1 | tr -dc '0-9')
+          MNT_AVAIL=$(df -BG --output=avail /mnt | tail -1 | tr -dc '0-9')
+          echo "Free space -> /: ${ROOT_AVAIL}G, /mnt: ${MNT_AVAIL}G"
+          if [ "${MNT_AVAIL}" -gt "${ROOT_AVAIL}" ]; then
+            TARGET_DIR="/mnt/rom"
+          else
+            TARGET_DIR="/rom"
+          fi
+          sudo mkdir -p "${TARGET_DIR}"
+          sudo chown -R "$(whoami):$(whoami)" "${TARGET_DIR}"
+          echo "ROM_DIR=${TARGET_DIR}" >> "${GITHUB_ENV}"
           df -h
 
       - name: Setup 16GB Swapfile (prevent OOM on 16GB RAM)
         run: |
           set -e
           sudo swapoff -a || true
-          sudo fallocate -l 16G /swapfile
-          sudo chmod 600 /swapfile
-          sudo mkswap /swapfile
-          sudo swapon /swapfile
+          MNT_AVAIL=$(df -BG --output=avail /mnt | tail -1 | tr -dc '0-9')
+          if [ "${MNT_AVAIL}" -ge 17 ]; then
+            SWAP_PATH="/mnt/swapfile"
+          else
+            SWAP_PATH="/swapfile"
+          fi
+          sudo fallocate -l 16G "${SWAP_PATH}"
+          sudo chmod 600 "${SWAP_PATH}"
+          sudo mkswap "${SWAP_PATH}"
+          sudo swapon "${SWAP_PATH}"
           sudo sysctl vm.swappiness=60
           free -h
 
@@ -124,9 +139,7 @@ jobs:
         working-directory: ${{ env.ROM_DIR }}
         run: |
           set -e
-          export USE_CCACHE=1
-          export CCACHE_EXEC=/usr/bin/ccache
-          ccache -M 10G
+          export USE_CCACHE=0
 
           set +u
           source build/envsetup.sh
@@ -137,7 +150,7 @@ jobs:
           set -u
 
           export BUILD_DISPLAY_ID="dumpuseros-16-$(date +%Y%m%d)"
-          m -j"$(nproc --all)" otapackage || m -j"$(nproc --all)" bacon
+          m -j"$(nproc --all)" otapackage
 
       - name: Locate build artifacts
         id: artifacts
