@@ -123,10 +123,19 @@ jobs:
           rm -rf .repo
           df -h
 
-      - name: Setup Swapfile on /mnt (or /) after .repo cleanup
+      - name: Setup zram + Swapfile after .repo cleanup
         run: |
           set -e
+          sudo systemctl stop systemd-oomd || true
           sudo swapoff -a || true
+
+          # Fast in-RAM compressed swap (priority 100) to avoid disk-swap thrashing in soong_build
+          if sudo modprobe zram 2>/dev/null; then
+            echo 8G | sudo tee /sys/block/zram0/disksize >/dev/null
+            sudo mkswap /dev/zram0
+            sudo swapon -p 100 /dev/zram0
+          fi
+
           MNT_AVAIL=$(df -BG --output=avail /mnt | tail -1 | tr -dc '0-9')
           if [ "${MNT_AVAIL}" -ge 17 ]; then
             SWAP_PATH="/mnt/swapfile"
@@ -142,8 +151,8 @@ jobs:
           sudo fallocate -l "${SWAP_SIZE}" "${SWAP_PATH}"
           sudo chmod 600 "${SWAP_PATH}"
           sudo mkswap "${SWAP_PATH}"
-          sudo swapon "${SWAP_PATH}"
-          sudo sysctl vm.swappiness=60
+          sudo swapon -p 10 "${SWAP_PATH}"
+          sudo sysctl vm.swappiness=80
           free -h
 
       - name: Compile dumpuseros for begonia
