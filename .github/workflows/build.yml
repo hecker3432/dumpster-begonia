@@ -47,16 +47,9 @@ jobs:
       - name: Extra disk cleanup & prepare build directory
         run: |
           set -e
-          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/android \
-            /opt/hostedtoolcache /usr/share/swift /usr/local/julia* /usr/local/share/powershell \
-            /usr/lib/google-cloud-sdk /opt/az /usr/share/miniconda /usr/local/aws-cli || true
-          sudo apt-get purge -y '^azure-cli.*' '^google-cloud-.*' '^powershell.*' \
-            '^firefox.*' '^google-chrome.*' '^microsoft-edge.*' '^snapd.*' \
-            '^mysql.*' '^postgresql.*' '^mongodb.*' '^temurin.*' '^dotnet.*' || true
-          sudo rm -rf /usr/lib/jvm/* /usr/local/share/chromium /usr/local/bin/minikube /usr/local/bin/kubectl || true
-          sudo apt-get autoremove -y --purge || true
-          sudo apt-get clean
-          sudo docker system prune -af || true
+          sudo rm -rf /opt/hostedtoolcache /usr/share/swift /usr/local/julia* /usr/local/share/powershell \
+            /usr/lib/google-cloud-sdk /opt/az /usr/share/miniconda /usr/local/aws-cli \
+            /usr/lib/jvm/* /usr/local/share/chromium /usr/local/bin/minikube /usr/local/bin/kubectl || true
           sudo journalctl --vacuum-time=1s || true
 
           # Pick the filesystem with the most free space (/ vs /mnt)
