@@ -81,6 +81,8 @@ if [ -f "${DEVICE_MK}" ]; then
   sed -i '/android\.hardware\.power-service\.lineage-libperfmgr/d' "${DEVICE_MK}"
   sed -i '/overlay-lineage/d' "${DEVICE_MK}"
   sed -i '/bootable\/deprecated-ota/d' "${DEVICE_MK}"
+  sed -i '/XiaomiParts/d' "${DEVICE_MK}"
+  sed -i '/XiaomiDolby/d' "${DEVICE_MK}"
   # Clean up any trailing backslashes left on empty continuation blocks
   python3 -c '
 import re, pathlib
@@ -91,8 +93,10 @@ p.write_text(text)
 '
 fi
 
-# 4. Remove Lineage-only overlay directory if present
-rm -rf "${DEVICE_DIR}/overlay-lineage"
+# 4. Remove Lineage-only overlay and Lineage-SDK app directories if present
+rm -rf "${DEVICE_DIR}/overlay-lineage" \
+       "${DEVICE_DIR}/parts" \
+       "${ROM_DIR}/hardware/xiaomi/dolby"
 
 # 5. Strip LineageOS-only sepolicy include from device/mediatek/sepolicy_vndr/SEPolicy.mk
 MTK_SEPOLICY_MK="${ROM_DIR}/device/mediatek/sepolicy_vndr/SEPolicy.mk"
