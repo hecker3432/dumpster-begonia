@@ -27,13 +27,13 @@ on:
           - user
           - eng
       runner:
-        description: 'Runner label (standard ubuntu-22.04 lacks disk for A16 out/)'
+        description: 'Runner label (ubuntu-22.04 for GitHub-hosted, self-hosted for 250GB+ PC)'
         required: true
-        default: 'self-hosted'
+        default: 'ubuntu-22.04'
         type: choice
         options:
-          - self-hosted
           - ubuntu-22.04
+          - self-hosted
       release_tag:
         description: 'GitHub Release tag (auto-generated if empty)'
         required: false
@@ -156,6 +156,56 @@ jobs:
           set -e
           rm -rf .repo
           df -h
+
+      - name: Setup zram + Swapfile on hosted runners
+        if: ${{ inputs.runner != 'self-hosted' }}
+        run: |
+          set -e
+          sudo systemctl stop systemd-oomd || true
+          sudo swapoff -a || true
+
+          if sudo modprobe zram 2>/dev/null; then
+            echo 8G | sudo tee /sys/block/zram0/disksize >/dev/null
+            sudo mkswap /dev/zram0
+            sudo swapon -p 100 /dev/zram0
+          fi
+
+          # Prefer whichever filesystem does NOT host ROM_DIR when space is tight
+          ROOT_AVAIL=$(df -BG --output=avail / | tail -1 | tr -dc '0-9')
+          MNT_AVAIL=$(df -BG --output=avail /mnt | tail -1 | tr -dc '0-9')
+          if [[ "${ROM_DIR}" == /mnt/* ]] && [ "${ROOT_AVAIL}" -ge 10 ]; then
+            SWAP_PATH="/swapfile"
+            AVAIL_FOR_SWAP="${ROOT_AVAIL}"
+          elif [[ "${ROM_DIR}" != /mnt/* ]] && [ "${MNT_AVAIL}" -ge 10 ]; then
+            SWAP_PATH="/mnt/swapfile"
+            AVAIL_FOR_SWAP="${MNT_AVAIL}"
+          elif [ "${MNT_AVAIL}" -ge "${ROOT_AVAIL}" ]; then
+            SWAP_PATH="/mnt/swapfile"
+            AVAIL_FOR_SWAP="${MNT_AVAIL}"
+          else
+            SWAP_PATH="/swapfile"
+            AVAIL_FOR_SWAP="${ROOT_AVAIL}"
+          fi
+
+          if [ "${AVAIL_FOR_SWAP}" -ge 18 ]; then
+            SWAP_SIZE="14G"
+          elif [ "${AVAIL_FOR_SWAP}" -ge 8 ]; then
+            SWAP_SIZE="$((AVAIL_FOR_SWAP - 2))G"
+          else
+            SWAP_SIZE="0"
+          fi
+
+          if [ "${SWAP_SIZE}" != "0" ]; then
+            echo "Creating ${SWAP_SIZE} swapfile at ${SWAP_PATH}"
+            sudo fallocate -l "${SWAP_SIZE}" "${SWAP_PATH}"
+            sudo chmod 600 "${SWAP_PATH}"
+            sudo mkswap "${SWAP_PATH}"
+            sudo swapon -p 10 "${SWAP_PATH}"
+          else
+            echo "Skipping disk swapfile (insufficient free disk: ${AVAIL_FOR_SWAP}G)"
+          fi
+          sudo sysctl vm.swappiness=80
+          free -h
 
       - name: Compile Dumpuseros for begonia
         working-directory: ${{ env.ROM_DIR }}
