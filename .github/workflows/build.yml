@@ -1,12 +1,21 @@
-name: Build dumpuseros for begonia
+name: Build Dumpuseros for begonia
 
 on:
   workflow_dispatch:
     inputs:
-      aosp_branch:
-        description: 'AOSP branch/tag to sync (Android 16)'
+      rom_base:
+        description: 'ROM base (avium recommended for begonia trees, lineage, or aosp)'
         required: true
-        default: 'android-16.0.0_r1'
+        default: 'avium'
+        type: choice
+        options:
+          - avium
+          - lineage
+          - aosp
+      rom_branch:
+        description: 'Manifest branch/tag (e.g. avium-16.2, lineage-23.2, android-16.0.0_r1)'
+        required: true
+        default: 'avium-16.2'
         type: string
       build_type:
         description: 'Build variant'
@@ -17,6 +26,14 @@ on:
           - userdebug
           - user
           - eng
+      runner:
+        description: 'Runner label (standard ubuntu-22.04 lacks disk for A16 out/)'
+        required: true
+        default: 'self-hosted'
+        type: choice
+        options:
+          - self-hosted
+          - ubuntu-22.04
       release_tag:
         description: 'GitHub Release tag (auto-generated if empty)'
         required: false
@@ -28,12 +45,12 @@ permissions:
 
 jobs:
   build:
-    name: Build dumpuseros (begonia / AOSP 16)
-    runs-on: ubuntu-22.04
+    name: Build Dumpuseros (begonia / Android 16)
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 360
 
     env:
-      ROM_NAME: dumpuseros
+      ROM_NAME: Dumpuseros
       DEVICE: begonia
       ROM_DIR: /rom
 
@@ -41,25 +58,27 @@ jobs:
       - name: Checkout CI repository
         uses: actions/checkout@v4
 
-      - name: Maximize free disk space
+      - name: Maximize free disk space (GitHub-hosted only)
+        if: ${{ inputs.runner != 'self-hosted' }}
         uses: rokibhasansagar/slimhub_actions@main
 
-      - name: Extra disk cleanup & prepare build directory
+      - name: Prepare build directory
         run: |
           set -e
-          sudo rm -rf /opt/hostedtoolcache /usr/share/swift /usr/local/julia* /usr/local/share/powershell \
-            /usr/lib/google-cloud-sdk /opt/az /usr/share/miniconda /usr/local/aws-cli \
-            /usr/lib/jvm/* /usr/local/share/chromium /usr/local/bin/minikube /usr/local/bin/kubectl || true
-          sudo journalctl --vacuum-time=1s || true
+          if [ "${{ inputs.runner }}" != "self-hosted" ]; then
+            sudo rm -rf /opt/hostedtoolcache /usr/share/swift /usr/local/julia* /usr/local/share/powershell \
+              /usr/lib/google-cloud-sdk /opt/az /usr/share/miniconda /usr/local/aws-cli \
+              /usr/lib/jvm/* /usr/local/share/chromium /usr/local/bin/minikube /usr/local/bin/kubectl || true
+            sudo journalctl --vacuum-time=1s || true
+          fi
 
-          # Pick the filesystem with the most free space (/ vs /mnt)
           ROOT_AVAIL=$(df -BG --output=avail / | tail -1 | tr -dc '0-9')
           MNT_AVAIL=$(df -BG --output=avail /mnt | tail -1 | tr -dc '0-9')
           echo "Free space -> /: ${ROOT_AVAIL}G, /mnt: ${MNT_AVAIL}G"
           if [ "${MNT_AVAIL}" -gt "${ROOT_AVAIL}" ]; then
             TARGET_DIR="/mnt/rom"
           else
-            TARGET_DIR="/rom"
+            TARGET_DIR="${HOME}/rom-begonia"
           fi
           sudo mkdir -p "${TARGET_DIR}"
           sudo chown -R "$(whoami):$(whoami)" "${TARGET_DIR}"
@@ -77,22 +96,36 @@ jobs:
             libsdl1.2-dev libssl-dev libxml2 libxml2-utils lzop pngcrush \
             rsync schedtool squashfs-tools xsltproc zip zlib1g-dev \
             python3 python-is-python3 patchelf zstd
-          sudo mkdir -p /usr/local/bin
-          sudo curl -sL https://storage.googleapis.com/git-repo-downloads/repo -o /usr/local/bin/repo
-          sudo chmod a+x /usr/local/bin/repo
+          if ! command -v repo >/dev/null 2>&1; then
+            sudo mkdir -p /usr/local/bin
+            sudo curl -sL https://storage.googleapis.com/git-repo-downloads/repo -o /usr/local/bin/repo
+            sudo chmod a+x /usr/local/bin/repo
+          fi
+          git lfs install --skip-repo >/dev/null 2>&1 || true
           git config --global user.name "dumpuseros-ci"
           git config --global user.email "ci@dumpuseros.local"
           git config --global color.ui false
 
-      - name: Shallow sync AOSP source (linux-only)
+      - name: Shallow sync ROM source
         working-directory: ${{ env.ROM_DIR }}
         run: |
           set -e
-          repo init -u https://android.googlesource.com/platform/manifest \
-            -b "${{ inputs.aosp_branch }}" \
-            --depth=1 \
-            -p linux
-
+          if [ "${{ inputs.rom_base }}" = "avium" ]; then
+            repo init -u https://github.com/AviumUI/android_manifests \
+              -b "${{ inputs.rom_branch }}" \
+              --depth=1 \
+              --git-lfs
+          elif [ "${{ inputs.rom_base }}" = "lineage" ]; then
+            repo init -u https://github.com/LineageOS/android.git \
+              -b "${{ inputs.rom_branch }}" \
+              --depth=1 \
+              --git-lfs
+          else
+            repo init -u https://android.googlesource.com/platform/manifest \
+              -b "${{ inputs.rom_branch }}" \
+              --depth=1 \
+              -p linux
+          fi
           repo sync -c --no-clone-bundle --no-tags --optimized-fetch -j"$(nproc --all)"
           df -h
 
@@ -110,52 +143,21 @@ jobs:
           git clone --depth=1 -b lineage-23.0 https://github.com/WuXing90/hardware_xiaomi.git hardware/xiaomi
           git clone --depth=1 -b lineage-23.2 https://github.com/LineageOS/android_device_mediatek_sepolicy_vndr.git device/mediatek/sepolicy_vndr
 
-      - name: Adapt begonia trees for dumpuseros (Pure AOSP 16)
+      - name: Adapt and rebrand trees to Dumpuseros
         run: |
           set -e
           chmod +x "${GITHUB_WORKSPACE}/scripts/adapt_trees.sh"
-          "${GITHUB_WORKSPACE}/scripts/adapt_trees.sh" "${ROM_DIR}" "${ROM_NAME}"
+          "${GITHUB_WORKSPACE}/scripts/adapt_trees.sh" "${ROM_DIR}" "${ROM_NAME}" "${{ inputs.rom_base }}"
 
-      - name: Reclaim .repo space before compilation
+      - name: Reclaim .repo space on hosted runners
+        if: ${{ inputs.runner != 'self-hosted' }}
         working-directory: ${{ env.ROM_DIR }}
         run: |
           set -e
           rm -rf .repo
           df -h
 
-      - name: Setup zram + Swapfile after .repo cleanup
-        run: |
-          set -e
-          sudo systemctl stop systemd-oomd || true
-          sudo swapoff -a || true
-
-          # Fast in-RAM compressed swap (priority 100) to avoid disk-swap thrashing in soong_build
-          if sudo modprobe zram 2>/dev/null; then
-            echo 8G | sudo tee /sys/block/zram0/disksize >/dev/null
-            sudo mkswap /dev/zram0
-            sudo swapon -p 100 /dev/zram0
-          fi
-
-          MNT_AVAIL=$(df -BG --output=avail /mnt | tail -1 | tr -dc '0-9')
-          if [ "${MNT_AVAIL}" -ge 17 ]; then
-            SWAP_PATH="/mnt/swapfile"
-            SWAP_SIZE="16G"
-          elif [ "${MNT_AVAIL}" -ge 10 ]; then
-            SWAP_PATH="/mnt/swapfile"
-            SWAP_SIZE="$((MNT_AVAIL - 1))G"
-          else
-            SWAP_PATH="/swapfile"
-            SWAP_SIZE="12G"
-          fi
-          echo "Creating ${SWAP_SIZE} swapfile at ${SWAP_PATH}"
-          sudo fallocate -l "${SWAP_SIZE}" "${SWAP_PATH}"
-          sudo chmod 600 "${SWAP_PATH}"
-          sudo mkswap "${SWAP_PATH}"
-          sudo swapon -p 10 "${SWAP_PATH}"
-          sudo sysctl vm.swappiness=80
-          free -h
-
-      - name: Compile dumpuseros for begonia
+      - name: Compile Dumpuseros for begonia
         working-directory: ${{ env.ROM_DIR }}
         run: |
           set -e
@@ -166,20 +168,28 @@ jobs:
 
           set +u
           source build/envsetup.sh
-          # Auto-detect Android 16 trunk-stable release config (e.g., bp2a, bp1a, trunk_staging)
           REL_CFG=""
-          for candidate in bp2a bp1a ap4a trunk_staging; do
+          for candidate in bp4a bp2a bp1a ap4a trunk_staging; do
             if [ -f "build/release/build_config/${candidate}.scl" ] || [ -d "build/release/aconfig/${candidate}" ]; then
               REL_CFG="${candidate}"
               break
             fi
           done
-          echo "Using release config: ${REL_CFG:-bp2a}"
-          lunch "${ROM_NAME}_${DEVICE}-${REL_CFG:-bp2a}-${{ inputs.build_type }}"
+          if [ "${{ inputs.rom_base }}" = "aosp" ]; then
+            LUNCH_TARGET="${ROM_NAME}_${DEVICE}-${REL_CFG:-bp4a}-${{ inputs.build_type }}"
+          else
+            LUNCH_TARGET="lineage_${DEVICE}-${REL_CFG:-bp4a}-${{ inputs.build_type }}"
+          fi
+          echo "Lunching: ${LUNCH_TARGET}"
+          lunch "${LUNCH_TARGET}"
           set -u
 
-          export BUILD_DISPLAY_ID="dumpuseros-16-$(date +%Y%m%d)"
-          m -j3 otapackage
+          export BUILD_DISPLAY_ID="Dumpuseros-16-$(date +%Y%m%d)"
+          if [ "${{ inputs.rom_base }}" = "aosp" ]; then
+            m -j"$(nproc --all)" otapackage
+          else
+            m -j"$(nproc --all)" bacon
+          fi
 
       - name: Locate build artifacts
         id: artifacts
@@ -196,7 +206,7 @@ jobs:
           echo "zip_path=${ROM_DIR}/${ZIP_FILE}" >> "${GITHUB_OUTPUT}"
           TAG="${{ inputs.release_tag }}"
           if [ -z "${TAG}" ]; then
-            TAG="dumpuseros-${DEVICE}-$(date +%Y%m%d-%H%M)"
+            TAG="Dumpuseros-${DEVICE}-$(date +%Y%m%d-%H%M)"
           fi
           echo "release_tag=${TAG}" >> "${GITHUB_OUTPUT}"
 
@@ -204,10 +214,10 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.artifacts.outputs.release_tag }}
-          name: "dumpuseros for begonia (${{ steps.artifacts.outputs.release_tag }})"
+          name: "Dumpuseros for begonia (${{ steps.artifacts.outputs.release_tag }})"
           body: |
-            Automated **dumpuseros** (Pure AOSP Android 16) build for **Xiaomi Redmi Note 8 Pro (`begonia`)**.
-            - **AOSP Branch:** `${{ inputs.aosp_branch }}`
+            Automated **Dumpuseros** (Android 16 / `${{ inputs.rom_base }}`) build for **Xiaomi Redmi Note 8 Pro (`begonia`)**.
+            - **Branch:** `${{ inputs.rom_branch }}`
             - **Build Type:** `${{ inputs.build_type }}`
             - **Commit:** `${{ github.sha }}`
           files: |

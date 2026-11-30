@@ -1,41 +1,110 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Local dual-boot Linux builder for ReforgeOS / dumpuseros (begonia, AOSP 16)
+# Local Linux builder for Dumpuseros (begonia, AviumUI 16.2 / Android 16)
+# Supports Arch/CachyOS (pacman) and Debian/Ubuntu (apt-get).
+#
 # Usage:
-#   ROM_DIR=/path/to/rom_dir bash scripts/local_build.sh
+#   ROM_DIR=/mnt/aosp bash scripts/local_build.sh
+#
 # Optional env vars:
-#   AOSP_BRANCH=android-16.0.0_r1
+#   ROM_BASE=avium            # avium (recommended), lineage, or aosp
+#   ROM_BRANCH=avium-16.2     # defaults: avium-16.2 / lineage-23.2 / android-16.0.0_r1
 #   BUILD_TYPE=userdebug
-#   ROM_NAME=dumpuseros
-#   SWAP_GB=28
-#   JOBS=2
-#   REMOVE_DOT_REPO=1
+#   ROM_NAME=Dumpuseros
+#   ROM_MAINTAINER=hecker3432
+#   WITH_GMS=false            # true requires syncing vendor/pixel/{gms,clocks,sounds}
+#   SWAP_GB=40
+#   DISABLE_ZRAM=1            # 1 frees CPU/RAM from zram compression when disk swap is active
+#   CCACHE_GB=40
+#   JOBS=2                    # use JOBS=1 if linking freezes or OOMs on 8GB RAM
+#   REMOVE_DOT_REPO=0
+#   SKIP_SPACE_CHECK=0
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-ROM_DIR="${ROM_DIR:-$HOME/rom-begonia}"
-ROM_NAME="${ROM_NAME:-dumpuseros}"
+ROM_DIR="${ROM_DIR:-/mnt/aosp}"
+ROM_BASE="${ROM_BASE:-avium}"
+ROM_NAME="${ROM_NAME:-Dumpuseros}"
+ROM_MAINTAINER="${ROM_MAINTAINER:-hecker3432}"
+WITH_GMS="${WITH_GMS:-false}"
 DEVICE="begonia"
-AOSP_BRANCH="${AOSP_BRANCH:-android-16.0.0_r1}"
 BUILD_TYPE="${BUILD_TYPE:-userdebug}"
-SWAP_GB="${SWAP_GB:-28}"
+SWAP_GB="${SWAP_GB:-40}"
+DISABLE_ZRAM="${DISABLE_ZRAM:-1}"
+CCACHE_GB="${CCACHE_GB:-40}"
 JOBS="${JOBS:-2}"
-REMOVE_DOT_REPO="${REMOVE_DOT_REPO:-1}"
+REMOVE_DOT_REPO="${REMOVE_DOT_REPO:-0}"
+SKIP_SPACE_CHECK="${SKIP_SPACE_CHECK:-0}"
+
+case "${ROM_BASE}" in
+  avium)
+    ROM_BRANCH="${ROM_BRANCH:-avium-16.2}"
+    MANIFEST_URL="https://github.com/AviumUI/android_manifests"
+    ;;
+  lineage)
+    ROM_BRANCH="${ROM_BRANCH:-lineage-23.2}"
+    MANIFEST_URL="https://github.com/LineageOS/android.git"
+    ;;
+  aosp)
+    ROM_BRANCH="${ROM_BRANCH:-android-16.0.0_r1}"
+    MANIFEST_URL="https://android.googlesource.com/platform/manifest"
+    ;;
+  *)
+    echo "ERROR: Invalid ROM_BASE='${ROM_BASE}'. Use 'avium', 'lineage', or 'aosp'."
+    exit 1
+    ;;
+esac
 
 echo "==> Building ${ROM_NAME} (${DEVICE}) in ${ROM_DIR}"
-echo "==> Branch: ${AOSP_BRANCH} | Variant: ${BUILD_TYPE} | Jobs: -j${JOBS} | Swap: ${SWAP_GB}G"
+echo "==> Base: ${ROM_BASE} (${ROM_BRANCH}) | Variant: ${BUILD_TYPE} | Jobs: -j${JOBS} | Swap: ${SWAP_GB}G | Ccache: ${CCACHE_GB}G"
 
 mkdir -p "${ROM_DIR}"
 
-# 1. Install build dependencies
-sudo apt-get update
-sudo apt-get install -y --no-install-recommends \
-  bc bison build-essential ccache curl flex g++-multilib gcc-multilib \
-  git git-lfs gnupg gperf imagemagick lib32ncurses5-dev lib32readline-dev \
-  lib32z1-dev libelf-dev liblz4-tool libncurses5 libncurses5-dev \
-  libsdl1.2-dev libssl-dev libxml2 libxml2-utils lzop pngcrush \
-  rsync schedtool squashfs-tools xsltproc zip zlib1g-dev \
-  python3 python-is-python3 patchelf zstd
+# 1. Validate filesystem type and free disk space before downloading ~80GB+
+FS_TYPE="$(df -T "${ROM_DIR}" | awk 'NR==2 {print $2}')"
+AVAIL_GB="$(df -BG --output=avail "${ROM_DIR}" | tail -1 | tr -dc '0-9')"
+echo "==> Filesystem at ${ROM_DIR}: ${FS_TYPE} (${AVAIL_GB}G free)"
+
+case "${FS_TYPE}" in
+  ntfs|ntfs3|fuseblk|vfat|exfat|tmpfs)
+    echo "ERROR: ${ROM_DIR} is on '${FS_TYPE}', which cannot build Android (case-sensitivity/symlinks/permissions)."
+    echo "Mount an ext4 (recommended) or btrfs partition and pass ROM_DIR=/path/to/ext4/mount."
+    exit 1
+    ;;
+esac
+
+if [ "${SKIP_SPACE_CHECK}" != "1" ] && [ "${AVAIL_GB}" -lt 250 ]; then
+  echo "ERROR: Only ${AVAIL_GB}G free at ${ROM_DIR}. At least 250G+ (400G recommended) is needed for source + swap + out/."
+  echo "Set SKIP_SPACE_CHECK=1 to override."
+  exit 1
+fi
+
+# 2. Install build dependencies (CachyOS/Arch or Ubuntu/Debian)
+install_deps() {
+  if command -v pacman >/dev/null 2>&1; then
+    echo "==> Installing build dependencies via pacman (CachyOS/Arch)..."
+    sudo pacman -S --needed --noconfirm \
+      base-devel git git-lfs repo ccache android-tools \
+      bc bison flex gperf lz4 rsync zip unzip squashfs-tools \
+      libxml2 curl inetutils jdk-openjdk patchelf zstd \
+      python ncurses lib32-ncurses lib32-zlib
+  elif command -v apt-get >/dev/null 2>&1; then
+    echo "==> Installing build dependencies via apt-get (Debian/Ubuntu)..."
+    sudo apt-get update
+    sudo apt-get install -y --no-install-recommends \
+      bc bison build-essential ccache curl flex g++-multilib gcc-multilib \
+      git git-lfs gnupg gperf imagemagick lib32ncurses5-dev lib32readline-dev \
+      lib32z1-dev libelf-dev liblz4-tool libncurses5 libncurses5-dev \
+      libsdl1.2-dev libssl-dev libxml2 libxml2-utils lzop pngcrush \
+      rsync schedtool squashfs-tools xsltproc zip zlib1g-dev \
+      python3 python-is-python3 patchelf zstd
+  else
+    echo "ERROR: Unsupported package manager (expected pacman or apt-get)."
+    exit 1
+  fi
+}
+
+install_deps
 
 if ! command -v repo >/dev/null 2>&1; then
   sudo mkdir -p /usr/local/bin
@@ -43,35 +112,51 @@ if ! command -v repo >/dev/null 2>&1; then
   sudo chmod a+x /usr/local/bin/repo
 fi
 
-# 2. Setup zram + large swapfile (essential for 8GB RAM during soong_build & linking)
-if sudo modprobe zram 2>/dev/null && [ ! -e /dev/zram0 ] || ! swapon --show | grep -q zram0; then
-  echo 4G | sudo tee /sys/block/zram0/disksize >/dev/null 2>&1 || true
-  sudo mkswap /dev/zram0 >/dev/null 2>&1 || true
-  sudo swapon -p 100 /dev/zram0 2>/dev/null || true
+git lfs install --skip-repo >/dev/null 2>&1 || true
+if [ -z "$(git config --global user.name || true)" ]; then
+  git config --global user.name "${ROM_MAINTAINER}"
+fi
+if [ -z "$(git config --global user.email || true)" ]; then
+  git config --global user.email "builder@localhost"
 fi
 
+# 3. Setup large disk swapfile (and optionally disable zram so dual-core CPUs don't thrash)
 SWAP_FILE="${ROM_DIR}/swapfile"
 if ! swapon --show | grep -q "${SWAP_FILE}"; then
   echo "==> Creating ${SWAP_GB}G swapfile at ${SWAP_FILE}..."
-  sudo fallocate -l "${SWAP_GB}G" "${SWAP_FILE}"
+  if [ "${FS_TYPE}" = "btrfs" ]; then
+    sudo truncate -s 0 "${SWAP_FILE}"
+    sudo chattr +C "${SWAP_FILE}"
+    sudo dd if=/dev/zero of="${SWAP_FILE}" bs=1M count="$((SWAP_GB * 1024))" status=progress
+  else
+    sudo fallocate -l "${SWAP_GB}G" "${SWAP_FILE}" || \
+      sudo dd if=/dev/zero of="${SWAP_FILE}" bs=1M count="$((SWAP_GB * 1024))" status=progress
+  fi
   sudo chmod 600 "${SWAP_FILE}"
   sudo mkswap "${SWAP_FILE}"
   sudo swapon -p 10 "${SWAP_FILE}"
 fi
-sudo sysctl -w vm.swappiness=80 >/dev/null
+
+if [ "${DISABLE_ZRAM}" = "1" ] && swapon --show | grep -q "/dev/zram0"; then
+  echo "==> Disabling /dev/zram0 to preserve CPU/RAM for compilation..."
+  sudo swapoff /dev/zram0 || true
+fi
+
+sudo sysctl -w vm.swappiness=60 >/dev/null
 free -h
 
-# 3. Sync AOSP 16 (shallow, linux-only)
+# 4. Sync ROM source (shallow single-branch)
 cd "${ROM_DIR}"
 if [ ! -d ".repo" ] && [ ! -f "build/envsetup.sh" ]; then
-  repo init -u https://android.googlesource.com/platform/manifest \
-    -b "${AOSP_BRANCH}" \
-    --depth=1 \
-    -p linux
+  if [ "${ROM_BASE}" = "aosp" ]; then
+    repo init -u "${MANIFEST_URL}" -b "${ROM_BRANCH}" --depth=1 -p linux
+  else
+    repo init -u "${MANIFEST_URL}" -b "${ROM_BRANCH}" --depth=1 --git-lfs
+  fi
   repo sync -c --no-clone-bundle --no-tags --optimized-fetch -j4
 fi
 
-# 4. Clone begonia trees
+# 5. Clone begonia trees
 rm -rf device/redmi/begonia vendor/redmi/begonia kernel/xiaomi/mt6785 \
        hardware/mediatek hardware/xiaomi device/mediatek/sepolicy_vndr
 
@@ -82,35 +167,59 @@ git clone --depth=1 -b bka https://github.com/WuXing90/hardware_mediatek.git har
 git clone --depth=1 -b lineage-23.0 https://github.com/WuXing90/hardware_xiaomi.git hardware/xiaomi
 git clone --depth=1 -b lineage-23.2 https://github.com/LineageOS/android_device_mediatek_sepolicy_vndr.git device/mediatek/sepolicy_vndr
 
-# 5. Adapt trees for Pure AOSP 16
+# 6. Adapt & rebrand trees to Dumpuseros
 chmod +x "${SCRIPT_DIR}/adapt_trees.sh"
-"${SCRIPT_DIR}/adapt_trees.sh" "${ROM_DIR}" "${ROM_NAME}"
+ROM_MAINTAINER="${ROM_MAINTAINER}" WITH_GMS="${WITH_GMS}" \
+  "${SCRIPT_DIR}/adapt_trees.sh" "${ROM_DIR}" "${ROM_NAME}" "${ROM_BASE}"
 
-# 6. Optional .repo cleanup to save ~40GB
+# 7. Optional .repo cleanup
 if [ "${REMOVE_DOT_REPO}" = "1" ] && [ -d ".repo" ]; then
   echo "==> Removing .repo to reclaim disk space..."
   rm -rf .repo
 fi
 
-# 7. Compile
-export USE_CCACHE=0
-export _JAVA_OPTIONS="-Xmx4g"
+# 8. Configure ccache & memory caps
+if [ "${CCACHE_GB}" -gt 0 ]; then
+  export USE_CCACHE=1
+  export CCACHE_EXEC="$(command -v ccache)"
+  export CCACHE_DIR="${ROM_DIR}/.ccache"
+  mkdir -p "${CCACHE_DIR}"
+  ccache -M "${CCACHE_GB}G"
+else
+  export USE_CCACHE=0
+fi
 
+export _JAVA_OPTIONS="-Xmx4g"
+export GOMEMLIMIT=6GiB
+export GOGC=50
+
+# 9. Lunch & Compile
 set +u
 source build/envsetup.sh
 REL_CFG=""
-for candidate in bp2a bp1a ap4a trunk_staging; do
+for candidate in bp4a bp2a bp1a ap4a trunk_staging; do
   if [ -f "build/release/build_config/${candidate}.scl" ] || [ -d "build/release/aconfig/${candidate}" ]; then
     REL_CFG="${candidate}"
     break
   fi
 done
-echo "==> Lunch: ${ROM_NAME}_${DEVICE}-${REL_CFG:-bp2a}-${BUILD_TYPE}"
-lunch "${ROM_NAME}_${DEVICE}-${REL_CFG:-bp2a}-${BUILD_TYPE}"
+
+if [ "${ROM_BASE}" = "aosp" ]; then
+  LUNCH_TARGET="${ROM_NAME}_${DEVICE}-${REL_CFG:-bp4a}-${BUILD_TYPE}"
+else
+  LUNCH_TARGET="lineage_${DEVICE}-${REL_CFG:-bp4a}-${BUILD_TYPE}"
+fi
+
+echo "==> Lunch: ${LUNCH_TARGET}"
+lunch "${LUNCH_TARGET}"
 set -u
 
 export BUILD_DISPLAY_ID="${ROM_NAME}-16-$(date +%Y%m%d)"
-m -j"${JOBS}" otapackage
+if [ "${ROM_BASE}" = "aosp" ]; then
+  m -j"${JOBS}" otapackage
+else
+  m -j"${JOBS}" bacon
+fi
 
 echo "==> Build finished! Output:"
 ls -lh "out/target/product/${DEVICE}/"*.zip

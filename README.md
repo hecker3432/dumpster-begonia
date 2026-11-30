@@ -1,10 +1,11 @@
-# dumpuseros for Xiaomi Redmi Note 8 Pro (`begonia`)
+# Dumpuseros for Xiaomi Redmi Note 8 Pro (`begonia`)
 
-Automated GitHub Actions CI/CD setup to compile **dumpuseros** (Pure AOSP Android 16) from source for **`begonia`** (MediaTek Helio G90T / `mt6785`) and publish the flashable `.zip` to **GitHub Releases**.
+Build scripts and CI configuration to compile **Dumpuseros** (based on AviumUI 16.2 / Android 16, rebranded to `Dumpuseros`) from source for **`begonia`** (MediaTek Helio G90T / `mt6785`).
 
 ## Trees Used
 | Path | Repository | Branch |
 | --- | --- | --- |
+| Base Manifest | `AviumUI/android_manifests` | `avium-16.2` |
 | `device/redmi/begonia` | `WuXing90/device_redmi_begonia` | `avium-16.2` |
 | `vendor/redmi/begonia` | `WuXing90/vendor_redmi_begonia` | `avium-16.2` |
 | `kernel/xiaomi/mt6785` | `WuXing90/begonia_kernel_dev` | `Suzaku-bka` |
@@ -12,31 +13,24 @@ Automated GitHub Actions CI/CD setup to compile **dumpuseros** (Pure AOSP Androi
 | `hardware/xiaomi` | `WuXing90/hardware_xiaomi` | `lineage-23.0` |
 | `device/mediatek/sepolicy_vndr` | `LineageOS/android_device_mediatek_sepolicy_vndr` | `lineage-23.2` |
 
+> **Why AviumUI 16.2 is the default base:** `WuXing90`'s `avium-16.2` trees were built directly for `AviumUI/android_manifests` (`avium-16.2`), which already includes lockscreen/depth customization (`AviumLockscreenEdit`), blur toggles, `vendor/lineage`, and `TARGET_KERNEL_SOURCE` inline kernel building. `scripts/adapt_trees.sh` rebrands the build output and version strings to `Dumpuseros`.
+
 ---
 
-## Setup Checklist (Before Clicking "Run workflow")
+## Local Build (CachyOS / Arch or Ubuntu)
 
-1. **Create a GitHub repository** (e.g., `dumpuseros-begonia`) and push this folder:
+1. Mount a dedicated **`ext4` partition** with **300–400 GB free** (e.g. `/mnt/aosp` — **never** build on `ntfs`).
+2. Run from a TTY (`Ctrl+Alt+F3`) inside `tmux` with browsers/desktop closed:
    ```bash
-   git remote add origin https://github.com/<YOUR_USERNAME>/dumpuseros-begonia.git
-   git branch -M main
-   git push -u origin main
+   ROM_DIR=/mnt/aosp SWAP_GB=40 CCACHE_GB=40 JOBS=2 bash scripts/local_build.sh
    ```
-2. **Enable Workflow Write Permissions (Required for GitHub Releases):**
-   - Open your repository on GitHub.
-   - Go to **Settings** → **Actions** → **General**.
-   - Scroll down to **Workflow permissions**.
-   - Select **Read and write permissions**.
-   - Click **Save**.
-3. **Verify `scripts/adapt_trees.sh` is executable:**
-   - The workflow runs `chmod +x` automatically, and `.gitattributes` enforces LF line endings.
-4. **Trigger the Build:**
-   - Go to the **Actions** tab → **Build dumpuseros for begonia**.
-   - Click **Run workflow** → choose `aosp_branch` (default `android-16.0.0_r1`) and `build_type` (`userdebug`), then click **Run workflow**.
+   - Supports both **CachyOS/Arch (`pacman`)** and **Ubuntu/Debian (`apt-get`)**.
+   - Automatically verifies the filesystem is not `ntfs`/`vfat`, creates a 40 GB swapfile, disables `/dev/zram0` to save dual-core CPU cycles, caps Java/Go memory (`_JAVA_OPTIONS="-Xmx4g"`, `GOMEMLIMIT=6GiB`), and enables `ccache`.
+   - Builds **Vanilla** (`WITH_GMS=false`) by default; pass `WITH_GMS=true` only after syncing `vendor/pixel/{gms,clocks,sounds}` via `avium get_gms`.
+   - Drop to `JOBS=1` if your 8 GB RAM machine freezes during `lld` linking.
 
 ---
 
-## Important Note on Free GitHub Runner Limits
-This workflow includes all four requested mitigations (`slimhub_actions` + manual cleanup, 16GB `/swapfile`, shallow `--depth=1` single-branch sync, and `rm -rf .repo` before compilation, with `timeout-minutes: 360`).
+## GitHub Actions
 
-However, note that **Pure AOSP Android 16** is significantly larger than older Android versions: if `m otapackage` hits the ~84GB SSD ceiling or the 6-hour wall-clock limit during a cold build on a free `ubuntu-22.04` runner, switching to a **self-hosted runner** (or **Crave.io**) with 250GB+ disk is the drop-in fix using the exact same `adapt_trees.sh` script.
+Standard free GitHub-hosted `ubuntu-22.04` runners only have ~72 GB total disk and cannot fit Android 16 `source` + `out/`. Attach a **self-hosted runner** (250+ GB Linux SSD, 16–32+ GB RAM) and trigger **Build Dumpuseros for begonia** from the **Actions** tab with `runner: self-hosted` and `rom_base: avium`.
