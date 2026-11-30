@@ -70,10 +70,10 @@ jobs:
         run: |
           set -e
           repo init -u https://github.com/AviumUI/android_manifests \
-            -b avium-16.2 --depth=1 --git-lfs -p linux \
-            -g default,-darwin,-vts,-tradefed,-trusty,-developers
+            -b avium-16.2 --depth=1 --git-lfs -p linux
           repo sync -c --no-clone-bundle --no-tags --optimized-fetch -j"$(nproc --all)"
-          rm -rf .repo prebuilts/android-emulator prebuilts/qemu-kernel
+          rm -rf .repo prebuilts/clang/host/darwin-x86 prebuilts/go/darwin-x86 \
+                 prebuilts/rust/darwin-x86
           df -h
 
       - name: Clone & adapt begonia trees
@@ -109,7 +109,7 @@ jobs:
         working-directory: ${{ env.ROM_DIR }}
         run: |
           set -e
-          export USE_CCACHE=false
+          unset USE_CCACHE
           export GOMAXPROCS=1
           export _JAVA_OPTIONS="-Xmx4g"
           set +u

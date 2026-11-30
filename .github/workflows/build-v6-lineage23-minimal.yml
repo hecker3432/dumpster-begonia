@@ -72,7 +72,7 @@ jobs:
           repo init -u https://github.com/LineageOS/android.git \
             -b lineage-23.2 --depth=1 --git-lfs -p linux
           repo sync -c --no-clone-bundle --no-tags --optimized-fetch -j"$(nproc --all)"
-          rm -rf .repo prebuilts/android-emulator prebuilts/qemu-kernel
+          rm -rf .repo prebuilts/clang/host/darwin-x86 prebuilts/go/darwin-x86
           df -h
 
       - name: Clone & adapt begonia trees (lineage mode)
@@ -108,7 +108,7 @@ jobs:
         working-directory: ${{ env.ROM_DIR }}
         run: |
           set -e
-          export USE_CCACHE=false
+          unset USE_CCACHE
           export GOMAXPROCS=1
           export _JAVA_OPTIONS="-Xmx4g"
           set +u
