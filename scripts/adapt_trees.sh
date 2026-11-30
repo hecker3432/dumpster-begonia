@@ -4,6 +4,8 @@ set -euo pipefail
 ROM_DIR="${1:?Usage: $0 <ROM_DIR> [ROM_NAME] [MODE: avium|lineage|aosp]}"
 ROM_NAME="${2:-Dumpuseros}"
 MODE="${3:-avium}"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 DEVICE_DIR="${ROM_DIR}/device/redmi/begonia"
 MAINTAINER="${ROM_MAINTAINER:-hecker3432}"
 ENABLE_GMS="${WITH_GMS:-false}"
@@ -39,6 +41,23 @@ PRODUCT_SYSTEM_DEFAULT_PROPERTIES += \\
     ro.${prop_prefix}.device=begonia \\
     ro.${prop_prefix}.version=16
 EOF
+  fi
+}
+
+install_custom_widgets() {
+  local mk_file="$1"
+  local widget_src="${REPO_ROOT}/packages/DumpuserosWidgets"
+  if [ -d "${widget_src}" ]; then
+    rm -rf "${DEVICE_DIR}/DumpuserosWidgets"
+    cp -r "${widget_src}" "${DEVICE_DIR}/DumpuserosWidgets"
+    if ! grep -q "DumpuserosWidgets" "${mk_file}"; then
+      cat <<EOF >> "${mk_file}"
+
+# Bundled Nothing-style Widgets
+PRODUCT_PACKAGES += \\
+    DumpuserosWidgets
+EOF
+    fi
   fi
 }
 
@@ -187,6 +206,8 @@ else
   echo "ERROR: Unknown mode '${MODE}'. Expected 'avium', 'lineage', or 'aosp'."
   exit 1
 fi
+
+install_custom_widgets "${TARGET_MK}"
 
 echo "==> Adaptation complete:"
 cat "${DEVICE_DIR}/AndroidProducts.mk"

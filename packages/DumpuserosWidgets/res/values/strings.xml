@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Dumpuseros Widgets</string>
+    <string name="widget_clock_name">Dumpuseros Dot Clock</string>
+    <string name="widget_battery_name">Dumpuseros Battery Pill</string>
+    <string name="brand_label">DUMPUSEROS // BEGONIA</string>
+    <string name="battery_label">POWER</string>
+    <string name="state_charging">CHARGING</string>
+    <string name="state_ready">ACTIVE</string>
+</resources>
