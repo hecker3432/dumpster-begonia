@@ -6,8 +6,12 @@ set -euo pipefail
 #
 # Usage:
 #   ROM_DIR=/mnt/aosp bash scripts/local_build.sh
+#   # Or using a 390G ext4 image file stored on an NTFS drive (no repartitioning):
+#   LOOP_IMG=/run/media/harshit/Mygamea/aosp.img ROM_DIR=/mnt/aosp bash scripts/local_build.sh
 #
 # Optional env vars:
+#   LOOP_IMG=""               # path to ext4 .img on NTFS (created & loop-mounted at ROM_DIR)
+#   LOOP_SIZE_GB=390
 #   ROM_BASE=avium            # avium (recommended), lineage, or aosp
 #   ROM_BRANCH=avium-16.2     # defaults: avium-16.2 / lineage-23.2 / android-16.0.0_r1
 #   BUILD_TYPE=userdebug
@@ -23,6 +27,8 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROM_DIR="${ROM_DIR:-/mnt/aosp}"
+LOOP_IMG="${LOOP_IMG:-}"
+LOOP_SIZE_GB="${LOOP_SIZE_GB:-390}"
 ROM_BASE="${ROM_BASE:-avium}"
 ROM_NAME="${ROM_NAME:-Dumpuseros}"
 ROM_MAINTAINER="${ROM_MAINTAINER:-hecker3432}"
@@ -57,6 +63,27 @@ esac
 
 echo "==> Building ${ROM_NAME} (${DEVICE}) in ${ROM_DIR}"
 echo "==> Base: ${ROM_BASE} (${ROM_BRANCH}) | Variant: ${BUILD_TYPE} | Jobs: -j${JOBS} | Swap: ${SWAP_GB}G | Ccache: ${CCACHE_GB}G"
+
+if [ -n "${LOOP_IMG}" ]; then
+  sudo mkdir -p "${ROM_DIR}"
+  if ! mountpoint -q "${ROM_DIR}"; then
+    if [ ! -f "${LOOP_IMG}" ]; then
+      IMG_DIR="$(dirname "${LOOP_IMG}")"
+      mkdir -p "${IMG_DIR}"
+      IMG_AVAIL_GB="$(df -BG --output=avail "${IMG_DIR}" | tail -1 | tr -dc '0-9')"
+      if [ "${SKIP_SPACE_CHECK}" != "1" ] && [ "${IMG_AVAIL_GB}" -lt "${LOOP_SIZE_GB}" ]; then
+        echo "ERROR: ${IMG_DIR} has ${IMG_AVAIL_GB}G free, need at least ${LOOP_SIZE_GB}G for ${LOOP_IMG}."
+        exit 1
+      fi
+      echo "==> Creating ${LOOP_SIZE_GB}G ext4 loop image at ${LOOP_IMG}..."
+      truncate -s "${LOOP_SIZE_GB}G" "${LOOP_IMG}"
+      mkfs.ext4 -F -L aosp_build "${LOOP_IMG}"
+    fi
+    echo "==> Mounting ${LOOP_IMG} at ${ROM_DIR}..."
+    sudo mount -o loop,noatime "${LOOP_IMG}" "${ROM_DIR}"
+    sudo chown -R "$(id -u):$(id -g)" "${ROM_DIR}"
+  fi
+fi
 
 mkdir -p "${ROM_DIR}"
 
@@ -127,6 +154,9 @@ if ! swapon --show | grep -q "${SWAP_FILE}"; then
   if [ "${FS_TYPE}" = "btrfs" ]; then
     sudo truncate -s 0 "${SWAP_FILE}"
     sudo chattr +C "${SWAP_FILE}"
+    sudo dd if=/dev/zero of="${SWAP_FILE}" bs=1M count="$((SWAP_GB * 1024))" status=progress
+  elif [ -n "${LOOP_IMG}" ]; then
+    # Use dd inside loop images so swap blocks are physically allocated on the host FS
     sudo dd if=/dev/zero of="${SWAP_FILE}" bs=1M count="$((SWAP_GB * 1024))" status=progress
   else
     sudo fallocate -l "${SWAP_GB}G" "${SWAP_FILE}" || \

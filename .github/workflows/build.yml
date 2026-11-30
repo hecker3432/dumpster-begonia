@@ -1,4 +1,4 @@
-name: Build Dumpuseros for begonia
+name: Make dumpuseros for begonia v2
 
 on:
   workflow_dispatch:
