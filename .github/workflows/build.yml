@@ -1,4 +1,4 @@
-name: Make dumpuseros for begonia v2
+name: Make dumpuseros for begonia v3
 
 on:
   workflow_dispatch:
@@ -89,13 +89,21 @@ jobs:
         run: |
           set -e
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            bc bison build-essential ccache curl flex g++-multilib gcc-multilib \
-            git git-lfs gnupg gperf imagemagick lib32ncurses5-dev lib32readline-dev \
-            lib32z1-dev libelf-dev liblz4-tool libncurses5 libncurses5-dev \
-            libsdl1.2-dev libssl-dev libxml2 libxml2-utils lzop pngcrush \
-            rsync schedtool squashfs-tools xsltproc zip zlib1g-dev \
+          PKGS=(
+            bc bison build-essential curl flex g++-multilib gcc-multilib
+            git git-lfs gnupg gperf imagemagick lib32ncurses5-dev lib32readline-dev
+            lib32z1-dev libelf-dev liblz4-tool libncurses5 libncurses5-dev
+            libsdl1.2-dev libssl-dev libxml2 libxml2-utils lzop pngcrush
+            rsync schedtool squashfs-tools xsltproc zip zlib1g-dev
             python3 python-is-python3 patchelf zstd
+          )
+          if [ "${{ inputs.runner }}" = "self-hosted" ]; then
+            PKGS+=(ccache)
+          fi
+          sudo apt-get install -y --no-install-recommends "${PKGS[@]}"
+          if [ "${{ inputs.runner }}" != "self-hosted" ]; then
+            sudo rm -f /usr/bin/ccache /usr/local/bin/ccache || true
+          fi
           if ! command -v repo >/dev/null 2>&1; then
             sudo mkdir -p /usr/local/bin
             sudo curl -sL https://storage.googleapis.com/git-repo-downloads/repo -o /usr/local/bin/repo
@@ -157,64 +165,51 @@ jobs:
           rm -rf .repo
           df -h
 
-      - name: Setup zram + Swapfile on hosted runners
+      - name: Setup NVMe Swapfile (no zram) on hosted runners
         if: ${{ inputs.runner != 'self-hosted' }}
         run: |
           set -e
           sudo systemctl stop systemd-oomd || true
           sudo swapoff -a || true
 
-          if sudo modprobe zram 2>/dev/null; then
-            echo 8G | sudo tee /sys/block/zram0/disksize >/dev/null
-            sudo mkswap /dev/zram0
-            sudo swapon -p 100 /dev/zram0
-          fi
-
-          # Prefer whichever filesystem does NOT host ROM_DIR when space is tight
-          ROOT_AVAIL=$(df -BG --output=avail / | tail -1 | tr -dc '0-9')
-          MNT_AVAIL=$(df -BG --output=avail /mnt | tail -1 | tr -dc '0-9')
-          if [[ "${ROM_DIR}" == /mnt/* ]] && [ "${ROOT_AVAIL}" -ge 10 ]; then
-            SWAP_PATH="/swapfile"
-            AVAIL_FOR_SWAP="${ROOT_AVAIL}"
-          elif [[ "${ROM_DIR}" != /mnt/* ]] && [ "${MNT_AVAIL}" -ge 10 ]; then
-            SWAP_PATH="/mnt/swapfile"
-            AVAIL_FOR_SWAP="${MNT_AVAIL}"
-          elif [ "${MNT_AVAIL}" -ge "${ROOT_AVAIL}" ]; then
-            SWAP_PATH="/mnt/swapfile"
-            AVAIL_FOR_SWAP="${MNT_AVAIL}"
-          else
-            SWAP_PATH="/swapfile"
-            AVAIL_FOR_SWAP="${ROOT_AVAIL}"
-          fi
-
-          if [ "${AVAIL_FOR_SWAP}" -ge 18 ]; then
-            SWAP_SIZE="14G"
-          elif [ "${AVAIL_FOR_SWAP}" -ge 8 ]; then
-            SWAP_SIZE="$((AVAIL_FOR_SWAP - 2))G"
+          AVAIL_GB=$(df -BG --output=avail "${ROM_DIR}" | tail -1 | tr -dc '0-9')
+          if [ "${AVAIL_GB}" -ge 70 ]; then
+            SWAP_SIZE="24G"
+          elif [ "${AVAIL_GB}" -ge 50 ]; then
+            SWAP_SIZE="18G"
+          elif [ "${AVAIL_GB}" -ge 30 ]; then
+            SWAP_SIZE="12G"
           else
             SWAP_SIZE="0"
           fi
 
           if [ "${SWAP_SIZE}" != "0" ]; then
-            echo "Creating ${SWAP_SIZE} swapfile at ${SWAP_PATH}"
+            SWAP_PATH="/mnt/swapfile"
+            echo "Creating ${SWAP_SIZE} NVMe swapfile at ${SWAP_PATH} (available: ${AVAIL_GB}G)"
             sudo fallocate -l "${SWAP_SIZE}" "${SWAP_PATH}"
             sudo chmod 600 "${SWAP_PATH}"
             sudo mkswap "${SWAP_PATH}"
             sudo swapon -p 10 "${SWAP_PATH}"
           else
-            echo "Skipping disk swapfile (insufficient free disk: ${AVAIL_FOR_SWAP}G)"
+            echo "Skipping disk swapfile (insufficient free disk: ${AVAIL_GB}G)"
           fi
-          sudo sysctl vm.swappiness=80
+          sudo sysctl vm.swappiness=60
           free -h
 
       - name: Compile Dumpuseros for begonia
         working-directory: ${{ env.ROM_DIR }}
         run: |
           set -e
-          export USE_CCACHE=0
-          export GOMEMLIMIT=10GiB
-          export GOGC=50
-          export _JAVA_OPTIONS="-Xmx6g"
+          if [ "${{ inputs.runner }}" != "self-hosted" ]; then
+            export USE_CCACHE=false
+            export GOMAXPROCS=2
+            export _JAVA_OPTIONS="-Xmx4g"
+            JOBS=2
+          else
+            export USE_CCACHE=1
+            export _JAVA_OPTIONS="-Xmx6g"
+            JOBS="$(nproc --all)"
+          fi
 
           set +u
           source build/envsetup.sh
@@ -230,15 +225,15 @@ jobs:
           else
             LUNCH_TARGET="lineage_${DEVICE}-${REL_CFG:-bp4a}-${{ inputs.build_type }}"
           fi
-          echo "Lunching: ${LUNCH_TARGET}"
+          echo "Lunching: ${LUNCH_TARGET} (jobs=-j${JOBS})"
           lunch "${LUNCH_TARGET}"
           set -u
 
           export BUILD_DISPLAY_ID="Dumpuseros-16-$(date +%Y%m%d)"
           if [ "${{ inputs.rom_base }}" = "aosp" ]; then
-            m -j"$(nproc --all)" otapackage
+            m -j"${JOBS}" otapackage
           else
-            m -j"$(nproc --all)" bacon
+            m -j"${JOBS}" bacon
           fi
 
       - name: Locate build artifacts

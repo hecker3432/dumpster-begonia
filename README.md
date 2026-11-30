@@ -33,4 +33,4 @@ Build scripts and CI configuration to compile **Dumpuseros** (based on AviumUI 1
 
 ## GitHub Actions
 
-Standard free GitHub-hosted `ubuntu-22.04` runners only have ~72 GB total disk and cannot fit Android 16 `source` + `out/`. Attach a **self-hosted runner** (250+ GB Linux SSD, 16–32+ GB RAM) and trigger **Make dumpuseros for begonia v2** from the **Actions** tab with `runner: self-hosted` and `rom_base: avium`.
+Standard free GitHub-hosted `ubuntu-22.04` runners only have ~72 GB total disk and cannot fit Android 16 `source` + `out/`. Attach a **self-hosted runner** (250+ GB Linux SSD, 16–32+ GB RAM) and trigger **Make dumpuseros for begonia v3** from the **Actions** tab with `runner: self-hosted` and `rom_base: avium`.
