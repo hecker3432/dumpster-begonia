@@ -1,0 +1,133 @@
+name: Make dumpuseros v4 (Avium Trimmed)
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_type:
+        description: 'Build variant'
+        required: true
+        default: 'userdebug'
+        type: choice
+        options:
+          - userdebug
+          - user
+          - eng
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: v4 Avium Trimmed (begonia)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 360
+
+    env:
+      ROM_NAME: Dumpuseros
+      DEVICE: begonia
+
+    steps:
+      - name: Checkout CI repository
+        uses: actions/checkout@v4
+
+      - name: Maximize free disk space
+        uses: rokibhasansagar/slimhub_actions@main
+
+      - name: Extra cleanup & set ROM_DIR
+        run: |
+          set -e
+          sudo rm -rf /opt/hostedtoolcache /usr/share/swift /usr/local/julia* /usr/local/share/powershell \
+            /usr/lib/google-cloud-sdk /opt/az /usr/share/miniconda /usr/local/aws-cli \
+            /usr/lib/jvm/* /usr/local/share/chromium /usr/local/bin/minikube /usr/local/bin/kubectl || true
+          sudo journalctl --vacuum-time=1s || true
+          TARGET_DIR="/mnt/rom"
+          sudo mkdir -p "${TARGET_DIR}"
+          sudo chown -R "$(whoami):$(whoami)" "${TARGET_DIR}"
+          echo "ROM_DIR=${TARGET_DIR}" >> "${GITHUB_ENV}"
+          df -h
+
+      - name: Install build deps & repo (no ccache)
+        run: |
+          set -e
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            bc bison build-essential curl flex g++-multilib gcc-multilib \
+            git git-lfs gnupg gperf imagemagick lib32ncurses5-dev lib32readline-dev \
+            lib32z1-dev libelf-dev liblz4-tool libncurses5 libncurses5-dev \
+            libsdl1.2-dev libssl-dev libxml2 libxml2-utils lzop pngcrush \
+            rsync schedtool squashfs-tools xsltproc zip zlib1g-dev \
+            python3 python-is-python3 patchelf zstd
+          sudo rm -f /usr/bin/ccache /usr/local/bin/ccache || true
+          sudo curl -sL https://storage.googleapis.com/git-repo-downloads/repo -o /usr/local/bin/repo
+          sudo chmod a+x /usr/local/bin/repo
+          git lfs install --skip-repo >/dev/null 2>&1 || true
+          git config --global user.name "dumpuseros-ci"
+          git config --global user.email "ci@dumpuseros.local"
+          git config --global color.ui false
+
+      - name: Shallow trimmed sync (AviumUI 16.2, linux-only)
+        working-directory: ${{ env.ROM_DIR }}
+        run: |
+          set -e
+          repo init -u https://github.com/AviumUI/android_manifests \
+            -b avium-16.2 --depth=1 --git-lfs -p linux \
+            -g default,-darwin,-vts,-tradefed,-trusty,-developers
+          repo sync -c --no-clone-bundle --no-tags --optimized-fetch -j"$(nproc --all)"
+          rm -rf .repo prebuilts/android-emulator prebuilts/qemu-kernel \
+                 prebuilts/clang/host/darwin-x86 prebuilts/go/darwin-x86
+          df -h
+
+      - name: Clone & adapt begonia trees
+        working-directory: ${{ env.ROM_DIR }}
+        run: |
+          set -e
+          rm -rf device/redmi/begonia vendor/redmi/begonia kernel/xiaomi/mt6785 \
+                 hardware/mediatek hardware/xiaomi device/mediatek/sepolicy_vndr
+          git clone --depth=1 -b avium-16.2 https://github.com/WuXing90/device_redmi_begonia.git device/redmi/begonia
+          git clone --depth=1 -b avium-16.2 https://github.com/WuXing90/vendor_redmi_begonia.git vendor/redmi/begonia
+          git clone --depth=1 -b Suzaku-bka https://github.com/WuXing90/begonia_kernel_dev.git kernel/xiaomi/mt6785
+          git clone --depth=1 -b bka https://github.com/WuXing90/hardware_mediatek.git hardware/mediatek
+          git clone --depth=1 -b lineage-23.0 https://github.com/WuXing90/hardware_xiaomi.git hardware/xiaomi
+          git clone --depth=1 -b lineage-23.2 https://github.com/LineageOS/android_device_mediatek_sepolicy_vndr.git device/mediatek/sepolicy_vndr
+          chmod +x "${GITHUB_WORKSPACE}/scripts/adapt_trees.sh"
+          "${GITHUB_WORKSPACE}/scripts/adapt_trees.sh" "${ROM_DIR}" "${ROM_NAME}" avium
+
+      - name: Setup NVMe swapfile
+        run: |
+          set -e
+          sudo systemctl stop systemd-oomd || true
+          sudo swapoff -a || true
+          AVAIL_GB=$(df -BG --output=avail "${ROM_DIR}" | tail -1 | tr -dc '0-9')
+          SWAP_SIZE="0"
+          [ "${AVAIL_GB}" -ge 65 ] && SWAP_SIZE="20G" || { [ "${AVAIL_GB}" -ge 45 ] && SWAP_SIZE="14G"; }
+          if [ "${SWAP_SIZE}" != "0" ]; then
+            sudo fallocate -l "${SWAP_SIZE}" /mnt/swapfile
+            sudo chmod 600 /mnt/swapfile
+            sudo mkswap /mnt/swapfile
+            sudo swapon -p 10 /mnt/swapfile
+          fi
+          free -h && df -h
+
+      - name: Compile (GOMAXPROCS=1 Soong -> -j2 bacon)
+        working-directory: ${{ env.ROM_DIR }}
+        run: |
+          set -e
+          export USE_CCACHE=false
+          export GOMAXPROCS=1
+          export _JAVA_OPTIONS="-Xmx4g"
+          set +u
+          source build/envsetup.sh
+          lunch "lineage_${DEVICE}-bp4a-${{ inputs.build_type }}"
+          set -u
+          export BUILD_DISPLAY_ID="Dumpuseros-16-$(date +%Y%m%d)"
+          m -j1 nothing
+          m -j2 bacon
+
+      - name: Upload ROM to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: Dumpuseros-v4-${{ github.run_number }}
+          name: "Dumpuseros v4 (${{ github.run_number }})"
+          files: |
+            ${{ env.ROM_DIR }}/out/target/product/begonia/*.zip
+            ${{ env.ROM_DIR }}/out/target/product/begonia/boot.img

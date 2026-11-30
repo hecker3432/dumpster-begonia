@@ -19,6 +19,7 @@ set -euo pipefail
 #   ROM_MAINTAINER=hecker3432
 #   WITH_GMS=false            # true requires syncing vendor/pixel/{gms,clocks,sounds}
 #   SWAP_GB=40
+#   SWAP_FILE=""              # defaults to /swap/swapfile when LOOP_IMG is set, else ${ROM_DIR}/swapfile
 #   DISABLE_ZRAM=1            # 1 frees CPU/RAM from zram compression when disk swap is active
 #   CCACHE_GB=40
 #   JOBS=2                    # use JOBS=1 if linking freezes or OOMs on 8GB RAM
@@ -36,6 +37,7 @@ WITH_GMS="${WITH_GMS:-false}"
 DEVICE="begonia"
 BUILD_TYPE="${BUILD_TYPE:-userdebug}"
 SWAP_GB="${SWAP_GB:-40}"
+SWAP_FILE="${SWAP_FILE:-}"
 DISABLE_ZRAM="${DISABLE_ZRAM:-1}"
 CCACHE_GB="${CCACHE_GB:-40}"
 JOBS="${JOBS:-2}"
@@ -148,22 +150,50 @@ if [ -z "$(git config --global user.email || true)" ]; then
 fi
 
 # 3. Setup large disk swapfile (and optionally disable zram so dual-core CPUs don't thrash)
-SWAP_FILE="${ROM_DIR}/swapfile"
-if ! swapon --show | grep -q "${SWAP_FILE}"; then
-  echo "==> Creating ${SWAP_GB}G swapfile at ${SWAP_FILE}..."
-  if [ "${FS_TYPE}" = "btrfs" ]; then
-    sudo truncate -s 0 "${SWAP_FILE}"
-    sudo chattr +C "${SWAP_FILE}"
-    sudo dd if=/dev/zero of="${SWAP_FILE}" bs=1M count="$((SWAP_GB * 1024))" status=progress
-  elif [ -n "${LOOP_IMG}" ]; then
-    # Use dd inside loop images so swap blocks are physically allocated on the host FS
-    sudo dd if=/dev/zero of="${SWAP_FILE}" bs=1M count="$((SWAP_GB * 1024))" status=progress
+if [ -z "${SWAP_FILE}" ]; then
+  if [ -n "${LOOP_IMG}" ]; then
+    SWAP_FILE="/swap/swapfile"
   else
+    SWAP_FILE="${ROM_DIR}/swapfile"
+  fi
+fi
+
+SWAP_DIR="$(dirname "${SWAP_FILE}")"
+SWAP_PROBE="${SWAP_DIR}"
+if [ ! -d "${SWAP_PROBE}" ]; then
+  SWAP_PROBE="$(dirname "${SWAP_DIR}")"
+fi
+SWAP_PARENT_FS="$(df -T "${SWAP_PROBE}" 2>/dev/null | awk 'NR==2 {print $2}' || echo "${FS_TYPE}")"
+
+if ! swapon --show | grep -q "${SWAP_FILE}"; then
+  echo "==> Creating ${SWAP_GB}G swapfile at ${SWAP_FILE} (fs=${SWAP_PARENT_FS})..."
+  if [ "${SWAP_PARENT_FS}" = "btrfs" ]; then
+    if [ ! -d "${SWAP_DIR}" ]; then
+      # Dedicated btrfs subvolume avoids snapper snapshot conflicts on /
+      sudo btrfs subvolume create "${SWAP_DIR}"
+    fi
+    if btrfs filesystem mkswapfile --help >/dev/null 2>&1; then
+      sudo btrfs filesystem mkswapfile -s "${SWAP_GB}G" -U clear "${SWAP_FILE}"
+    else
+      sudo truncate -s 0 "${SWAP_FILE}"
+      sudo chattr +C "${SWAP_FILE}"
+      sudo dd if=/dev/zero of="${SWAP_FILE}" bs=1M count="$((SWAP_GB * 1024))" status=progress
+      sudo chmod 600 "${SWAP_FILE}"
+      sudo mkswap "${SWAP_FILE}"
+    fi
+  elif [ -n "${LOOP_IMG}" ] && [[ "${SWAP_FILE}" == "${ROM_DIR}"/* ]]; then
+    # Use dd inside loop images so swap blocks are physically allocated on the host FS
+    sudo mkdir -p "${SWAP_DIR}"
+    sudo dd if=/dev/zero of="${SWAP_FILE}" bs=1M count="$((SWAP_GB * 1024))" status=progress
+    sudo chmod 600 "${SWAP_FILE}"
+    sudo mkswap "${SWAP_FILE}"
+  else
+    sudo mkdir -p "${SWAP_DIR}"
     sudo fallocate -l "${SWAP_GB}G" "${SWAP_FILE}" || \
       sudo dd if=/dev/zero of="${SWAP_FILE}" bs=1M count="$((SWAP_GB * 1024))" status=progress
+    sudo chmod 600 "${SWAP_FILE}"
+    sudo mkswap "${SWAP_FILE}"
   fi
-  sudo chmod 600 "${SWAP_FILE}"
-  sudo mkswap "${SWAP_FILE}"
   sudo swapon -p 10 "${SWAP_FILE}"
 fi
 
