@@ -162,7 +162,7 @@ def update_build_prop(product_dir: pathlib.Path, version: str):
 
     text = bp.read_text()
     replacements = {
-        "ro.build.display.id=": f"ro.build.display.id=Dumpuseros {version} (Lunaris-Repack)",
+        "ro.build.display.id=": f"ro.build.display.id=Dumpuseros {version}",
         "ro.lunaris.display.version=": f"ro.lunaris.display.version=Dumpuseros-{version}",
         "ro.lunaris.build.version=": f"ro.lunaris.build.version={version}-Dumpuseros",
         "ro.dumpuseros.version=": f"ro.dumpuseros.version={version}",
@@ -240,7 +240,7 @@ def main():
                         help="Optional custom bootanimation.zip path (installed to /product/media/bootanimation.zip)")
     parser.add_argument("--version", default="1.1",
                         help="Dumpuseros version tag for build.prop (default: 1.1)")
-    parser.add_argument("--output", default="/run/media/harshit/Mygamea/Dumpuseros-1.1-LunarisRepack-begonia.zip",
+    parser.add_argument("--output", default="/run/media/harshit/Mygamea/Dumpuseros-1.1-begonia-UNOFFICIAL.zip",
                         help="Output flashable ZIP path")
     parser.add_argument("--clean", action="store_true",
                         help="Force re-unpacking product.img from product.new.dat.br")
