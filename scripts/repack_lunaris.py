@@ -70,6 +70,13 @@ def ensure_tools(tools_dir: pathlib.Path):
             print(f"Downloading {url}...")
             urllib.request.urlretrieve(url, dst)
 
+    common_py = img2sdat_dir / "common.py"
+    if common_py.exists():
+        text = common_py.read_text()
+        if "import imp\n" in text:
+            common_py.write_text(text.replace("import imp\n", "import importlib as imp\n", 1))
+            print("Patched img2sdat/common.py for Python 3.12+ (removed deprecated imp import)")
+
     return sdat2img_py, img2sdat_dir / "img2sdat.py"
 
 
