@@ -236,6 +236,8 @@ def main():
                         help="Directory containing OnePlusWallpaper.apk / Oplus13R_3.apk")
     parser.add_argument("--widgets-apk", default="",
                         help="Optional prebuilt DumpuserosWidgets.apk path")
+    parser.add_argument("--overlay-apk", default="",
+                        help="Optional prebuilt RRO overlay APK path (installed to /product/overlay/)")
     parser.add_argument("--bootanim", default="",
                         help="Optional custom bootanimation.zip path (installed to /product/media/bootanimation.zip)")
     parser.add_argument("--version", default="1.1",
@@ -296,6 +298,12 @@ def main():
     if args.widgets_apk and pathlib.Path(args.widgets_apk).exists():
         install_apk(prod_dir, pathlib.Path(args.widgets_apk), "app/DumpuserosWidgets", "DumpuserosWidgets.apk", selinux_label)
         installed_samples.append("/app/DumpuserosWidgets/DumpuserosWidgets.apk")
+
+    if args.overlay_apk and pathlib.Path(args.overlay_apk).exists():
+        ov_src = pathlib.Path(args.overlay_apk)
+        ov_name = ov_src.stem
+        install_apk(prod_dir, ov_src, f"overlay/{ov_name}", ov_src.name, selinux_label)
+        installed_samples.append(f"/overlay/{ov_name}/{ov_src.name}")
 
     if args.bootanim:
         install_bootanim(prod_dir, pathlib.Path(args.bootanim), selinux_label)

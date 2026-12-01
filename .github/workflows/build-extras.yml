@@ -1,0 +1,85 @@
+name: Build Dumpuseros Extras APKs
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-apks:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Locate Android SDK build tools & generate signing key
+        run: |
+          set -e
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          BUILD_TOOLS="$(ls -d "${SDK_ROOT}"/build-tools/* | sort -V | tail -n 1)"
+          PLATFORM="$(ls -d "${SDK_ROOT}"/platforms/android-* | sort -V | tail -n 1)"
+          echo "BUILD_TOOLS=${BUILD_TOOLS}" >> "${GITHUB_ENV}"
+          echo "ANDROID_JAR=${PLATFORM}/android.jar" >> "${GITHUB_ENV}"
+          mkdir -p out_apks
+          keytool -genkeypair -v -keystore out_apks/test.jks \
+            -alias dumpuseros -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass dumpuseros -keypass dumpuseros \
+            -dname "CN=Dumpuseros,O=ReforgeOS,C=IN"
+
+      - name: Build DumpuserosWidgets.apk
+        run: |
+          set -e
+          PKG="packages/DumpuserosWidgets"
+          WORK="out_apks/widgets_build"
+          mkdir -p "${WORK}/gen" "${WORK}/classes" "${WORK}/dex"
+
+          "${BUILD_TOOLS}/aapt2" compile --dir "${PKG}/res" -o "${WORK}/res.zip"
+          "${BUILD_TOOLS}/aapt2" link -o "${WORK}/unaligned.apk" \
+            -I "${ANDROID_JAR}" \
+            --manifest "${PKG}/AndroidManifest.xml" \
+            --min-sdk-version 31 --target-sdk-version 35 \
+            --java "${WORK}/gen" \
+            "${WORK}/res.zip"
+
+          find "${PKG}/src" "${WORK}/gen" -name "*.java" > "${WORK}/sources.txt"
+          javac --release 11 -cp "${ANDROID_JAR}" -d "${WORK}/classes" @"${WORK}/sources.txt"
+
+          find "${WORK}/classes" -name "*.class" > "${WORK}/classes.txt"
+          "${BUILD_TOOLS}/d8" --lib "${ANDROID_JAR}" --min-api 31 --output "${WORK}/dex" @"${WORK}/classes.txt"
+
+          cp "${WORK}/unaligned.apk" "${WORK}/with_dex.apk"
+          (cd "${WORK}/dex" && zip -q -u "../with_dex.apk" classes.dex)
+          "${BUILD_TOOLS}/zipalign" -f -p 4 "${WORK}/with_dex.apk" "${WORK}/aligned.apk"
+          "${BUILD_TOOLS}/apksigner" sign --ks out_apks/test.jks --ks-key-alias dumpuseros \
+            --ks-pass pass:dumpuseros --key-pass pass:dumpuseros \
+            --out out_apks/DumpuserosWidgets.apk "${WORK}/aligned.apk"
+          "${BUILD_TOOLS}/apksigner" verify out_apks/DumpuserosWidgets.apk
+
+      - name: Build DumpuserosSettingsBrandOverlay.apk
+        run: |
+          set -e
+          PKG="packages/DumpuserosSettingsBrandOverlay"
+          WORK="out_apks/overlay_build"
+          mkdir -p "${WORK}"
+
+          "${BUILD_TOOLS}/aapt2" compile --dir "${PKG}/res" -o "${WORK}/res.zip"
+          "${BUILD_TOOLS}/aapt2" link -o "${WORK}/unaligned.apk" \
+            -I "${ANDROID_JAR}" \
+            --manifest "${PKG}/AndroidManifest.xml" \
+            --min-sdk-version 31 --target-sdk-version 35 \
+            "${WORK}/res.zip"
+
+          "${BUILD_TOOLS}/zipalign" -f -p 4 "${WORK}/unaligned.apk" "${WORK}/aligned.apk"
+          "${BUILD_TOOLS}/apksigner" sign --ks out_apks/test.jks --ks-key-alias dumpuseros \
+            --ks-pass pass:dumpuseros --key-pass pass:dumpuseros \
+            --out out_apks/DumpuserosSettingsBrandOverlay.apk "${WORK}/aligned.apk"
+          "${BUILD_TOOLS}/apksigner" verify out_apks/DumpuserosSettingsBrandOverlay.apk
+
+      - name: Upload Extras APKs artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dumpuseros-extras-apks
+          path: |
+            out_apks/DumpuserosWidgets.apk
+            out_apks/DumpuserosSettingsBrandOverlay.apk
