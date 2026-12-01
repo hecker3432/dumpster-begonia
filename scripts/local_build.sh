@@ -22,6 +22,7 @@ set -euo pipefail
 #   SWAP_FILE=""              # defaults to /swap/swapfile when LOOP_IMG is set, else ${ROM_DIR}/swapfile
 #   DISABLE_ZRAM=1            # 1 frees CPU/RAM from zram compression when disk swap is active
 #   CCACHE_GB=40
+#   SYNC_JOBS=2               # keep low on slow WiFi; repo sync resumes cleanly if interrupted
 #   JOBS=2                    # use JOBS=1 if linking freezes or OOMs on 8GB RAM
 #   REMOVE_DOT_REPO=0
 #   SKIP_SPACE_CHECK=0
@@ -40,6 +41,7 @@ SWAP_GB="${SWAP_GB:-40}"
 SWAP_FILE="${SWAP_FILE:-}"
 DISABLE_ZRAM="${DISABLE_ZRAM:-1}"
 CCACHE_GB="${CCACHE_GB:-40}"
+SYNC_JOBS="${SYNC_JOBS:-2}"
 JOBS="${JOBS:-2}"
 REMOVE_DOT_REPO="${REMOVE_DOT_REPO:-0}"
 SKIP_SPACE_CHECK="${SKIP_SPACE_CHECK:-0}"
@@ -205,15 +207,28 @@ fi
 sudo sysctl -w vm.swappiness=60 >/dev/null
 free -h
 
-# 4. Sync ROM source (shallow single-branch)
+# 4. Sync ROM source (shallow single-branch, resumable if WiFi drops)
 cd "${ROM_DIR}"
 if [ ! -d ".repo" ] && [ ! -f "build/envsetup.sh" ]; then
   if [ "${ROM_BASE}" = "aosp" ]; then
     repo init -u "${MANIFEST_URL}" -b "${ROM_BRANCH}" --depth=1 -p linux
   else
-    repo init -u "${MANIFEST_URL}" -b "${ROM_BRANCH}" --depth=1 --git-lfs
+    repo init -u "${MANIFEST_URL}" -b "${ROM_BRANCH}" --depth=1 --git-lfs -p linux
   fi
-  repo sync -c --no-clone-bundle --no-tags --optimized-fetch -j4
+fi
+
+if [ ! -f "build/envsetup.sh" ]; then
+  for attempt in 1 2 3; do
+    echo "==> Syncing source (attempt ${attempt}/3, -j${SYNC_JOBS})..."
+    if repo sync -c --no-clone-bundle --no-tags --optimized-fetch -j"${SYNC_JOBS}"; then
+      break
+    fi
+    if [ "${attempt}" = "3" ]; then
+      echo "ERROR: repo sync failed after 3 attempts; re-run script to resume from where it left off."
+      exit 1
+    fi
+    sleep 10
+  done
 fi
 
 # 5. Clone begonia trees
