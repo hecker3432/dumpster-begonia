@@ -149,7 +149,7 @@ def unpack_dat_br(zip_dir: pathlib.Path, out_img_dir: pathlib.Path, sdat2img_py:
     return img
 
 
-def update_build_prop(product_dir: pathlib.Path):
+def update_build_prop(product_dir: pathlib.Path, version: str):
     bp = product_dir / "etc/build.prop"
     if not bp.exists():
         print("WARNING: product/etc/build.prop not found, skipping branding.")
@@ -162,9 +162,10 @@ def update_build_prop(product_dir: pathlib.Path):
 
     text = bp.read_text()
     replacements = {
-        "ro.build.display.id=": "ro.build.display.id=Dumpuseros 1.0 (Lunaris-Repack)",
-        "ro.lunaris.display.version=": "ro.lunaris.display.version=Dumpuseros-1.0",
-        "ro.lunaris.build.version=": "ro.lunaris.build.version=1.0-Dumpuseros",
+        "ro.build.display.id=": f"ro.build.display.id=Dumpuseros {version} (Lunaris-Repack)",
+        "ro.lunaris.display.version=": f"ro.lunaris.display.version=Dumpuseros-{version}",
+        "ro.lunaris.build.version=": f"ro.lunaris.build.version={version}-Dumpuseros",
+        "ro.dumpuseros.version=": f"ro.dumpuseros.version={version}",
     }
     out_lines = []
     for line in text.splitlines():
@@ -175,12 +176,30 @@ def update_build_prop(product_dir: pathlib.Path):
         else:
             out_lines.append(line)
     if "ro.dumpuseros.version=" not in text:
-        out_lines.append("ro.dumpuseros.version=1.0")
+        out_lines.append(f"ro.dumpuseros.version={version}")
     bp.write_text("\n".join(out_lines) + "\n")
     os.chmod(bp, st.st_mode & 0o7777)
     os.chown(bp, st.st_uid, st.st_gid)
     if old_xattr:
         os.setxattr(bp, "security.selinux", old_xattr, follow_symlinks=False)
+
+
+def install_bootanim(product_dir: pathlib.Path, bootanim_zip: pathlib.Path, fallback_label: bytes):
+    if not bootanim_zip.exists():
+        raise SystemExit(f"ERROR: Bootanimation zip not found: {bootanim_zip}")
+    dst = product_dir / "media/bootanimation.zip"
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    xattr_val = fallback_label
+    if dst.exists():
+        try:
+            xattr_val = os.getxattr(dst, "security.selinux", follow_symlinks=False)
+        except OSError:
+            pass
+    shutil.copy2(bootanim_zip, dst)
+    os.chmod(dst, 0o644)
+    os.chown(dst, 0, 0)
+    os.setxattr(dst, "security.selinux", xattr_val, follow_symlinks=False)
+    print(f"Installed {dst} with security.selinux={xattr_val!r}")
 
 
 def verify_erofs_xattrs(img_path: pathlib.Path, sample_paths: list[str]):
@@ -217,7 +236,11 @@ def main():
                         help="Directory containing OnePlusWallpaper.apk / Oplus13R_3.apk")
     parser.add_argument("--widgets-apk", default="",
                         help="Optional prebuilt DumpuserosWidgets.apk path")
-    parser.add_argument("--output", default="/run/media/harshit/Mygamea/Dumpuseros-1.0-LunarisRepack-begonia.zip",
+    parser.add_argument("--bootanim", default="",
+                        help="Optional custom bootanimation.zip path (installed to /product/media/bootanimation.zip)")
+    parser.add_argument("--version", default="1.1",
+                        help="Dumpuseros version tag for build.prop (default: 1.1)")
+    parser.add_argument("--output", default="/run/media/harshit/Mygamea/Dumpuseros-1.1-LunarisRepack-begonia.zip",
                         help="Output flashable ZIP path")
     parser.add_argument("--clean", action="store_true",
                         help="Force re-unpacking product.img from product.new.dat.br")
@@ -274,7 +297,11 @@ def main():
         install_apk(prod_dir, pathlib.Path(args.widgets_apk), "app/DumpuserosWidgets", "DumpuserosWidgets.apk", selinux_label)
         installed_samples.append("/app/DumpuserosWidgets/DumpuserosWidgets.apk")
 
-    update_build_prop(prod_dir)
+    if args.bootanim:
+        install_bootanim(prod_dir, pathlib.Path(args.bootanim), selinux_label)
+        installed_samples.append("/media/bootanimation.zip")
+
+    update_build_prop(prod_dir, args.version)
 
     prod_new_img = img_dir / "product_new.img"
     prod_new_img.unlink(missing_ok=True)
