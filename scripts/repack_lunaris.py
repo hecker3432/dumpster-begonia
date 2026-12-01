@@ -2,14 +2,16 @@
 """
 Clean Linux EROFS repack script for Lunaris-AOSP (begonia) -> Dumpuseros.
 
-Fixes the bootloop bugs in the original repack_rom.py:
-  1. Preserves POSIX permissions/UID/GID/symlinks by extracting and repacking
-     inside a Linux filesystem (never NTFS) using fsck.erofs + mkfs.erofs.
-  2. Merges plat_file_contexts + system_ext_file_contexts + product_file_contexts
-     instead of passing plat_file_contexts alone.
-  3. Bundles only verified standalone APKs (OnePlusWallpaper, Oplus13R_3, and
-     optional prebuilt DumpuserosWidgets.apk) without mismatched static RRO overlays.
-  4. Validates dynamic_partitions_op_list total size <= 5364514816 bytes.
+Fixes the bootloop bugs in the original repack_rom.py and handles upstream
+erofs-utils (without --file-contexts) cleanly:
+  1. Unpacks product.img on a POSIX Linux filesystem (ext4/btrfs, never NTFS).
+  2. Extracts product.img with `fsck.erofs --xattrs` so every existing file,
+     directory, and symlink keeps its exact UID/GID, mode, and security.selinux xattr.
+  3. Copies the exact security.selinux xattr bytes from an existing product app/dir
+     onto newly added standalone APKs (OnePlusWallpaper, Oplus13R_3, DumpuserosWidgets).
+  4. Repacks with `mkfs.erofs -zlz4 --mount-point=/product` (matching Lunaris EROFS)
+     and verifies xattrs are present in product_new.img via dump.erofs.
+  5. Validates dynamic_partitions_op_list total size <= 5364514816 bytes.
 """
 
 import argparse
@@ -28,13 +30,23 @@ IMG2SDAT_FILES = ["img2sdat.py", "blockimgdiff.py", "common.py", "rangelib.py", 
 MAX_DYNAMIC_GROUP_BYTES = 5364514816
 
 
-def run(cmd, cwd=None):
+def run(cmd, cwd=None, capture=False):
     print("+", " ".join(cmd) if isinstance(cmd, list) else cmd)
+    if capture:
+        return subprocess.check_output(cmd, cwd=cwd, text=True)
     subprocess.check_call(cmd, cwd=cwd)
+    return ""
+
+
+def real_user_home() -> pathlib.Path:
+    sudo_user = os.environ.get("SUDO_USER")
+    if sudo_user:
+        return pathlib.Path(os.path.expanduser(f"~{sudo_user}"))
+    return pathlib.Path.home()
 
 
 def ensure_tools(tools_dir: pathlib.Path):
-    for tool in ["brotli", "simg2img", "img2simg", "mkfs.erofs", "fsck.erofs", "zip", "unzip"]:
+    for tool in ["brotli", "simg2img", "img2simg", "mkfs.erofs", "fsck.erofs", "dump.erofs", "zip", "unzip"]:
         if shutil.which(tool) is None:
             raise SystemExit(
                 f"ERROR: Missing required tool '{tool}'. "
@@ -67,23 +79,54 @@ def check_posix_fs(path: pathlib.Path):
     if fs_type in {"ntfs", "ntfs3", "fuseblk", "vfat", "exfat", "tmpfs"}:
         raise SystemExit(
             f"ERROR: Work directory '{path}' is on '{fs_type}'. "
-            "Use a Linux ext4/btrfs directory (e.g. ~/rom_repack) to preserve permissions/symlinks."
+            "Use a Linux ext4/btrfs directory (e.g. ~/rom_repack) to preserve permissions/symlinks/xattrs."
         )
 
 
-def install_apk(product_dir: pathlib.Path, src: pathlib.Path, rel_dir: str, apk_name: str):
+def detect_product_selinux_label(product_dir: pathlib.Path) -> bytes:
+    """Read the exact security.selinux xattr bytes from an existing file in /product."""
+    for candidate in [
+        product_dir / "etc/build.prop",
+        product_dir / "app",
+    ]:
+        if candidate.exists():
+            try:
+                val = os.getxattr(candidate, "security.selinux", follow_symlinks=False)
+                if val:
+                    print(f"Detected security.selinux xattr from {candidate}: {val!r}")
+                    return val
+            except OSError:
+                pass
+    for p in (product_dir / "app").rglob("*.apk"):
+        try:
+            val = os.getxattr(p, "security.selinux", follow_symlinks=False)
+            if val:
+                print(f"Detected security.selinux xattr from {p}: {val!r}")
+                return val
+        except OSError:
+            pass
+    raise SystemExit(
+        "ERROR: Extracted product files are missing security.selinux xattrs. "
+        "Ensure fsck.erofs --xattrs succeeded on a POSIX filesystem."
+    )
+
+
+def install_apk(product_dir: pathlib.Path, src: pathlib.Path, rel_dir: str, apk_name: str, selinux_label: bytes):
     if not src.exists():
         print(f"Skipping missing APK: {src}")
         return
     dst_dir = product_dir / rel_dir
     dst_dir.mkdir(parents=True, exist_ok=True)
     os.chmod(dst_dir, 0o755)
+    os.chown(dst_dir, 0, 0)
+    os.setxattr(dst_dir, "security.selinux", selinux_label, follow_symlinks=False)
+
     dst = dst_dir / apk_name
     shutil.copy2(src, dst)
     os.chmod(dst, 0o644)
-    os.chown(dst_dir, 0, 0)
     os.chown(dst, 0, 0)
-    print(f"Installed {dst}")
+    os.setxattr(dst, "security.selinux", selinux_label, follow_symlinks=False)
+    print(f"Installed {dst} with security.selinux={selinux_label!r}")
 
 
 def unpack_dat_br(zip_dir: pathlib.Path, out_img_dir: pathlib.Path, sdat2img_py: pathlib.Path, part: str):
@@ -99,27 +142,17 @@ def unpack_dat_br(zip_dir: pathlib.Path, out_img_dir: pathlib.Path, sdat2img_py:
     return img
 
 
-def merge_file_contexts(extract_dirs: list[pathlib.Path], out_fc: pathlib.Path):
-    candidates = [
-        extract_dirs[0] / "system/etc/selinux/plat_file_contexts",
-        extract_dirs[1] / "etc/selinux/system_ext_file_contexts",
-        extract_dirs[2] / "etc/selinux/product_file_contexts",
-    ]
-    lines = []
-    for c in candidates:
-        if c.exists():
-            print(f"Including file_contexts: {c}")
-            lines.extend(c.read_text(errors="ignore").splitlines())
-    if not lines:
-        raise SystemExit("ERROR: Could not find plat_file_contexts or product_file_contexts!")
-    out_fc.write_text("\n".join(lines) + "\n")
-
-
 def update_build_prop(product_dir: pathlib.Path):
     bp = product_dir / "etc/build.prop"
     if not bp.exists():
         print("WARNING: product/etc/build.prop not found, skipping branding.")
         return
+    st = bp.stat()
+    try:
+        old_xattr = os.getxattr(bp, "security.selinux", follow_symlinks=False)
+    except OSError:
+        old_xattr = None
+
     text = bp.read_text()
     replacements = {
         "ro.build.display.id=": "ro.build.display.id=Dumpuseros 1.0 (Lunaris-Repack)",
@@ -137,7 +170,20 @@ def update_build_prop(product_dir: pathlib.Path):
     if "ro.dumpuseros.version=" not in text:
         out_lines.append("ro.dumpuseros.version=1.0")
     bp.write_text("\n".join(out_lines) + "\n")
-    os.chmod(bp, 0o644)
+    os.chmod(bp, st.st_mode & 0o7777)
+    os.chown(bp, st.st_uid, st.st_gid)
+    if old_xattr:
+        os.setxattr(bp, "security.selinux", old_xattr, follow_symlinks=False)
+
+
+def verify_erofs_xattrs(img_path: pathlib.Path, sample_paths: list[str]):
+    for p in sample_paths:
+        out = run(["dump.erofs", "-e", f"--path={p}", str(img_path)], capture=True)
+        m = re.search(r"Xattr size:\s*(\d+)", out)
+        xattr_sz = int(m.group(1)) if m else 0
+        print(f"Verified {p} -> Xattr size: {xattr_sz}")
+        if xattr_sz <= 0:
+            raise SystemExit(f"ERROR: {p} in {img_path} has Xattr size {xattr_sz} (missing SELinux xattrs)!")
 
 
 def update_op_list(op_list_path: pathlib.Path, new_product_size: int):
@@ -153,13 +199,6 @@ def update_op_list(op_list_path: pathlib.Path, new_product_size: int):
     op_list_path.write_text(new_txt)
 
 
-def real_user_home() -> pathlib.Path:
-    sudo_user = os.environ.get("SUDO_USER")
-    if sudo_user:
-        return pathlib.Path(os.path.expanduser(f"~{sudo_user}"))
-    return pathlib.Path.home()
-
-
 def main():
     user_home = real_user_home()
     parser = argparse.ArgumentParser(description="Repack Lunaris-AOSP for begonia cleanly on Linux")
@@ -173,10 +212,12 @@ def main():
                         help="Optional prebuilt DumpuserosWidgets.apk path")
     parser.add_argument("--output", default="/run/media/harshit/Mygamea/Dumpuseros-1.0-LunarisRepack-begonia.zip",
                         help="Output flashable ZIP path")
+    parser.add_argument("--clean", action="store_true",
+                        help="Force re-unpacking product.img from product.new.dat.br")
     args = parser.parse_args()
 
     if os.geteuid() != 0:
-        raise SystemExit("ERROR: Run with sudo so fsck.erofs/mkfs.erofs preserve root UID/GID and file permissions.")
+        raise SystemExit("ERROR: Run with sudo so fsck.erofs/mkfs.erofs preserve root UID/GID and SELinux xattrs.")
 
     work_dir = pathlib.Path(args.work_dir).resolve()
     work_dir.mkdir(parents=True, exist_ok=True)
@@ -186,60 +227,70 @@ def main():
 
     zip_src = pathlib.Path(args.zip_dir).resolve()
     stage_dir = work_dir / "rom_stage"
-    if stage_dir.exists():
-        shutil.rmtree(stage_dir)
-
-    if zip_src.is_file() and zip_src.suffix == ".zip":
-        stage_dir.mkdir(parents=True)
-        run(["unzip", "-q", str(zip_src), "-d", str(stage_dir)])
-    elif zip_src.is_dir():
-        shutil.copytree(zip_src, stage_dir)
-    else:
-        raise SystemExit(f"ERROR: Invalid --zip-dir: {zip_src}")
+    if args.clean or not (stage_dir / "dynamic_partitions_op_list").exists():
+        if stage_dir.exists():
+            shutil.rmtree(stage_dir)
+        if zip_src.is_file() and zip_src.suffix == ".zip":
+            stage_dir.mkdir(parents=True)
+            run(["unzip", "-q", str(zip_src), "-d", str(stage_dir)])
+        elif zip_src.is_dir():
+            shutil.copytree(zip_src, stage_dir)
+        else:
+            raise SystemExit(f"ERROR: Invalid --zip-dir: {zip_src}")
 
     img_dir = work_dir / "images"
-    extract_root = work_dir / "extracted"
-    for d in (img_dir, extract_root):
-        if d.exists():
-            shutil.rmtree(d)
-        d.mkdir(parents=True)
+    img_dir.mkdir(parents=True, exist_ok=True)
+    prod_img = img_dir / "product.img"
+    if args.clean or not prod_img.exists():
+        prod_img = unpack_dat_br(stage_dir, img_dir, sdat2img_py, "product")
 
-    sys_dir = extract_root / "system"
-    ext_dir = extract_root / "system_ext"
-    prod_dir = extract_root / "product"
+    prod_dir = work_dir / "extracted/product"
+    if prod_dir.exists():
+        shutil.rmtree(prod_dir)
+    prod_dir.mkdir(parents=True, exist_ok=True)
 
-    for part, target in [("system", sys_dir), ("system_ext", ext_dir), ("product", prod_dir)]:
-        img = unpack_dat_br(stage_dir, img_dir, sdat2img_py, part)
-        target.mkdir(parents=True, exist_ok=True)
-        run(["fsck.erofs", f"--extract={target}", str(img)])
-
-    merged_fc = work_dir / "merged_file_contexts"
-    merge_file_contexts([sys_dir, ext_dir, prod_dir], merged_fc)
+    run(["fsck.erofs", f"--extract={prod_dir}", "--xattrs", "--force", str(prod_img)])
+    selinux_label = detect_product_selinux_label(prod_dir)
 
     extra_dir = pathlib.Path(args.extra_apks_dir)
-    install_apk(prod_dir, extra_dir / "OnePlusWallpaper.apk", "app/OnePlusWallpaper", "OnePlusWallpaper.apk")
-    install_apk(prod_dir, extra_dir / "Oplus13R_3.apk", "app/Oplus13R_3", "Oplus13R_3.apk")
-    if args.widgets_apk:
-        install_apk(prod_dir, pathlib.Path(args.widgets_apk), "app/DumpuserosWidgets", "DumpuserosWidgets.apk")
+    installed_samples = ["/etc/build.prop"]
+    for src_name, rel_dir, apk_name in [
+        ("OnePlusWallpaper.apk", "app/OnePlusWallpaper", "OnePlusWallpaper.apk"),
+        ("Oplus13R_3.apk", "app/Oplus13R_3", "Oplus13R_3.apk"),
+    ]:
+        src = extra_dir / src_name
+        if src.exists():
+            install_apk(prod_dir, src, rel_dir, apk_name, selinux_label)
+            installed_samples.append(f"/{rel_dir}/{apk_name}")
+
+    if args.widgets_apk and pathlib.Path(args.widgets_apk).exists():
+        install_apk(prod_dir, pathlib.Path(args.widgets_apk), "app/DumpuserosWidgets", "DumpuserosWidgets.apk", selinux_label)
+        installed_samples.append("/app/DumpuserosWidgets/DumpuserosWidgets.apk")
 
     update_build_prop(prod_dir)
 
     prod_new_img = img_dir / "product_new.img"
+    prod_new_img.unlink(missing_ok=True)
     run([
         "mkfs.erofs",
-        "-zlz4hc",
+        "-zlz4",
         "--mount-point=/product",
-        f"--file-contexts={merged_fc}",
+        "-T", "1230768000",
         str(prod_new_img),
         str(prod_dir),
     ])
+    verify_erofs_xattrs(prod_new_img, installed_samples)
     new_size = prod_new_img.stat().st_size
 
     prod_sparse = img_dir / "product_new.sparse.img"
+    prod_sparse.unlink(missing_ok=True)
     sdat_out = work_dir / "sdat_out"
+    if sdat_out.exists():
+        shutil.rmtree(sdat_out)
     sdat_out.mkdir(parents=True, exist_ok=True)
     run(["img2simg", str(prod_new_img), str(prod_sparse)])
     run([sys.executable, str(img2sdat_py), str(prod_sparse), "-o", str(sdat_out), "-v", "4", "-p", "product"])
+    prod_sparse.unlink(missing_ok=True)
     run(["brotli", "-q", "6", "-f", str(sdat_out / "product.new.dat"), "-o", str(stage_dir / "product.new.dat.br")])
     (sdat_out / "product.new.dat").unlink(missing_ok=True)
     shutil.copy2(sdat_out / "product.transfer.list", stage_dir / "product.transfer.list")
