@@ -295,6 +295,8 @@ def main():
                         help="Optional prebuilt DumpuserosWidgets.apk path")
     parser.add_argument("--wallpaper-apk", default="",
                         help="Optional prebuilt DumpuserosLiveWallpaper.apk path")
+    parser.add_argument("--launcher-apk", default="",
+                        help="Optional prebuilt DumpuserosLauncher.apk path")
     parser.add_argument("--overlay-apk", default="",
                         help="Optional prebuilt RRO overlay APK path (installed to /product/overlay/)")
     parser.add_argument("--bootanim", default="",
@@ -361,6 +363,7 @@ def main():
         for apk_arg, rel_dir, apk_name in [
             (args.widgets_apk, "app/DumpuserosWidgets", "DumpuserosWidgets.apk"),
             (args.wallpaper_apk, "app/DumpuserosLiveWallpaper", "DumpuserosLiveWallpaper.apk"),
+            (args.launcher_apk, "app/DumpuserosLauncher", "DumpuserosLauncher.apk"),
         ]:
             if apk_arg and pathlib.Path(apk_arg).exists():
                 install_apk(prod_dir, pathlib.Path(apk_arg), rel_dir, apk_name, selinux_label)

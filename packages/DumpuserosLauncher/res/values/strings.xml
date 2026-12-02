@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Dumpuseros Home</string>
+    <string name="settings_title">Home Settings</string>
+    <string name="search_hint">Search apps...</string>
+    <string name="smart_folders">Smart Folders</string>
+    <string name="all_apps">All Apps</string>
+</resources>

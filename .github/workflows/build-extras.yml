@@ -69,6 +69,7 @@ jobs:
           build_java_apk "packages/DumpuserosWidgets" "DumpuserosWidgets" "" ""
           build_java_apk "packages/DumpuserosWidgets" "DumpuserosWidgetsTester" "org.dumpuseros.widgets.v2" "org.dumpuseros.widgets"
           build_java_apk "packages/DumpuserosLiveWallpaper" "DumpuserosLiveWallpaper" "" ""
+          build_java_apk "packages/DumpuserosLauncher" "DumpuserosLauncher" "" ""
 
       - name: Build DumpuserosSettingsBrandOverlay.apk
         run: |
@@ -98,4 +99,5 @@ jobs:
             out_apks/DumpuserosWidgets.apk
             out_apks/DumpuserosWidgetsTester.apk
             out_apks/DumpuserosLiveWallpaper.apk
+            out_apks/DumpuserosLauncher.apk
             out_apks/DumpuserosSettingsBrandOverlay.apk
