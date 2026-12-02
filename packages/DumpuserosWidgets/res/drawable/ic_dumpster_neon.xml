@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="40dp"
+    android:height="40dp"
+    android:viewportWidth="40"
+    android:viewportHeight="40">
+    <!-- Tilted open lid -->
+    <path
+        android:pathData="M9,14 L25,5 L26.5,7.4 L10.5,16.4 Z"
+        android:fillColor="#16281D"
+        android:strokeColor="#22C55E"
+        android:strokeWidth="1.6" />
+    <!-- Top rim -->
+    <path
+        android:pathData="M9,16 L31,16 L31,18.6 L9,18.6 Z"
+        android:fillColor="#16281D"
+        android:strokeColor="#22C55E"
+        android:strokeWidth="1.6" />
+    <!-- Dumpster bin body -->
+    <path
+        android:pathData="M10.5,18.6 L29.5,18.6 L27.6,32.5 L12.4,32.5 Z"
+        android:fillColor="#16281D"
+        android:strokeColor="#22C55E"
+        android:strokeWidth="1.6" />
+    <!-- Vertical ribs -->
+    <path
+        android:pathData="M15.5,20.5 L16,30.5 M20,20.5 L20,30.5 M24.5,20.5 L24,30.5"
+        android:strokeColor="#22C55E"
+        android:strokeAlpha="0.45"
+        android:strokeWidth="1.2" />
+    <!-- Wheels -->
+    <path
+        android:pathData="M14.5,33.2 a1.8,1.8 0 1,0 0,3.6 a1.8,1.8 0 1,0 0,-3.6 Z"
+        android:fillColor="#737373" />
+    <path
+        android:pathData="M25.5,33.2 a1.8,1.8 0 1,0 0,3.6 a1.8,1.8 0 1,0 0,-3.6 Z"
+        android:fillColor="#737373" />
+</vector>

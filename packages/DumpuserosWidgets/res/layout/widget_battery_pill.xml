@@ -21,32 +21,52 @@
             android:src="@drawable/dot_accent" />
 
         <TextView
-            android:layout_width="wrap_content"
+            android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_marginStart="6dp"
+            android:layout_weight="1"
             android:fontFamily="monospace"
             android:letterSpacing="0.14"
             android:text="@string/battery_label"
             android:textColor="#9A9A9A"
             android:textSize="11sp" />
+
+        <TextView
+            android:id="@+id/battery_temp"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:fontFamily="monospace"
+            android:text="--°C"
+            android:textColor="#9A9A9A"
+            android:textSize="10sp" />
     </LinearLayout>
 
     <TextView
         android:id="@+id/battery_percent"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginTop="10dp"
+        android:layout_marginTop="8dp"
         android:fontFamily="monospace"
         android:text="--%"
         android:textColor="#F5F5F5"
         android:textSize="32sp"
         android:textStyle="bold" />
 
+    <ProgressBar
+        android:id="@+id/battery_bar"
+        style="?android:attr/progressBarStyleHorizontal"
+        android:layout_width="match_parent"
+        android:layout_height="6dp"
+        android:layout_marginTop="6dp"
+        android:max="100"
+        android:progress="50"
+        android:progressDrawable="@drawable/widget_progress_bar" />
+
     <TextView
         android:id="@+id/battery_state"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginTop="4dp"
+        android:layout_marginTop="6dp"
         android:fontFamily="monospace"
         android:letterSpacing="0.1"
         android:text="@string/state_ready"

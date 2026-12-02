@@ -2,9 +2,25 @@
 <resources>
     <string name="app_name">Dumpuseros Widgets</string>
     <string name="widget_clock_name">Dumpuseros Dot Clock</string>
-    <string name="widget_battery_name">Dumpuseros Battery Pill</string>
+    <string name="widget_clock_desc">Monochrome dot-accent clock and date widget. Tap to open alarms.</string>
+    <string name="widget_battery_name">Dumpuseros Power &amp; Thermals</string>
+    <string name="widget_battery_desc">Live battery percentage, level bar, charging status, and temperature.</string>
+    <string name="widget_telemetry_name">Dumpuseros System Telemetry</string>
+    <string name="widget_telemetry_desc">Live RAM, storage, and uptime monitor tailored for begonia.</string>
+    <string name="widget_controls_name">Dumpuseros Quick Controls</string>
+    <string name="widget_controls_desc">One-tap flashlight toggle plus Wi-Fi, Display, and Settings shortcuts.</string>
+    <string name="widget_mood_name">Dumpuseros Dumpster Status</string>
+    <string name="widget_mood_desc">Dumpster mascot status card with tap-to-cycle quips and uptime.</string>
     <string name="brand_label">DUMPUSEROS // BEGONIA</string>
     <string name="battery_label">POWER</string>
+    <string name="telemetry_label">TELEMETRY // MT6785</string>
+    <string name="controls_label">QUICK CONTROLS</string>
+    <string name="mood_label">BIN STATUS</string>
     <string name="state_charging">CHARGING</string>
     <string name="state_ready">ACTIVE</string>
+    <string name="torch_off">TORCH OFF</string>
+    <string name="torch_on">TORCH ON</string>
+    <string name="btn_wifi">WI-FI</string>
+    <string name="btn_display">DISPLAY</string>
+    <string name="btn_settings">SETTINGS</string>
 </resources>

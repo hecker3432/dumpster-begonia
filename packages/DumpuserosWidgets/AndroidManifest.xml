@@ -1,12 +1,25 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="org.dumpuseros.widgets">
+    package="org.dumpuseros.widgets"
+    android:versionCode="2"
+    android:versionName="2.0">
 
     <application
         android:allowBackup="false"
-        android:icon="@drawable/ic_widget_preview"
+        android:icon="@drawable/ic_dumpster_neon"
         android:label="@string/app_name"
-        android:supportsRtl="true">
+        android:supportsRtl="true"
+        android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
 
         <receiver
             android:name=".DotClockWidgetProvider"
@@ -33,6 +46,45 @@
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/widget_battery_pill_info" />
+        </receiver>
+
+        <receiver
+            android:name=".TelemetryWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_telemetry_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="org.dumpuseros.widgets.ACTION_REFRESH_TELEMETRY" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_telemetry_info" />
+        </receiver>
+
+        <receiver
+            android:name=".QuickControlsWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_controls_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="org.dumpuseros.widgets.ACTION_TOGGLE_TORCH" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_quick_controls_info" />
+        </receiver>
+
+        <receiver
+            android:name=".DumpsterMoodWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_mood_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="org.dumpuseros.widgets.ACTION_CYCLE_MOOD" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_dumpster_mood_info" />
         </receiver>
 
     </application>
