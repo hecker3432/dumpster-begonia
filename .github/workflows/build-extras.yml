@@ -27,30 +27,31 @@ jobs:
             -storepass dumpuseros -keypass dumpuseros \
             -dname "CN=Dumpuseros,O=ReforgeOS,C=IN"
 
-      - name: Build DumpuserosWidgets APKs (ROM & side-by-side tester)
+      - name: Build Dumpuseros Java APKs (Widgets, Tester & Live Wallpaper)
         run: |
           set -e
-          PKG="packages/DumpuserosWidgets"
-          build_variant() {
-            local out_name="$1"
-            local manifest_pkg="$2"
-            local WORK="out_apks/widgets_${out_name}"
+          build_java_apk() {
+            local pkg_dir="$1"
+            local out_name="$2"
+            local manifest_pkg="$3"
+            local custom_pkg="$4"
+            local WORK="out_apks/build_${out_name}"
             mkdir -p "${WORK}/gen" "${WORK}/classes" "${WORK}/dex"
 
-            "${BUILD_TOOLS}/aapt2" compile --dir "${PKG}/res" -o "${WORK}/res.zip"
+            "${BUILD_TOOLS}/aapt2" compile --dir "${pkg_dir}/res" -o "${WORK}/res.zip"
             local extra_flags=()
             if [ -n "${manifest_pkg}" ]; then
-              extra_flags+=(--rename-manifest-package "${manifest_pkg}" --custom-package org.dumpuseros.widgets)
+              extra_flags+=(--rename-manifest-package "${manifest_pkg}" --custom-package "${custom_pkg}")
             fi
             "${BUILD_TOOLS}/aapt2" link -o "${WORK}/unaligned.apk" \
               -I "${ANDROID_JAR}" \
-              --manifest "${PKG}/AndroidManifest.xml" \
+              --manifest "${pkg_dir}/AndroidManifest.xml" \
               --min-sdk-version 31 --target-sdk-version 35 \
               "${extra_flags[@]}" \
               --java "${WORK}/gen" \
               "${WORK}/res.zip"
 
-            find "${PKG}/src" "${WORK}/gen" -name "*.java" > "${WORK}/sources.txt"
+            find "${pkg_dir}/src" "${WORK}/gen" -name "*.java" > "${WORK}/sources.txt"
             javac --release 11 -cp "${ANDROID_JAR}" -d "${WORK}/classes" @"${WORK}/sources.txt"
 
             find "${WORK}/classes" -name "*.class" > "${WORK}/classes.txt"
@@ -65,8 +66,9 @@ jobs:
             "${BUILD_TOOLS}/apksigner" verify "out_apks/${out_name}.apk"
           }
 
-          build_variant "DumpuserosWidgets" ""
-          build_variant "DumpuserosWidgetsTester" "org.dumpuseros.widgets.v2"
+          build_java_apk "packages/DumpuserosWidgets" "DumpuserosWidgets" "" ""
+          build_java_apk "packages/DumpuserosWidgets" "DumpuserosWidgetsTester" "org.dumpuseros.widgets.v2" "org.dumpuseros.widgets"
+          build_java_apk "packages/DumpuserosLiveWallpaper" "DumpuserosLiveWallpaper" "" ""
 
       - name: Build DumpuserosSettingsBrandOverlay.apk
         run: |
@@ -95,4 +97,5 @@ jobs:
           path: |
             out_apks/DumpuserosWidgets.apk
             out_apks/DumpuserosWidgetsTester.apk
+            out_apks/DumpuserosLiveWallpaper.apk
             out_apks/DumpuserosSettingsBrandOverlay.apk
