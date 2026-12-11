@@ -1,0 +1,291 @@
+name: Build AERA Recovery for begonia
+
+on:
+  workflow_dispatch:
+    inputs:
+      device_tree_repo:
+        description: 'begonia recovery device tree repo'
+        required: true
+        default: 'https://github.com/methylphetamine/device_xiaomi_begonia-orangefox.git'
+        type: string
+      device_tree_branch:
+        description: 'Device tree branch'
+        required: true
+        default: 'main'
+        type: string
+      build_type:
+        description: 'Lunch build variant'
+        required: true
+        default: 'eng'
+        type: choice
+        options:
+          - eng
+          - userdebug
+      enable_root_manager:
+        description: 'Enable AERA Root Manager (AERA_ENABLE_ROOT_MANAGER)'
+        required: true
+        default: false
+        type: boolean
+      maintainer:
+        description: 'Maintainer name shown in AERA About'
+        required: true
+        default: 'Dumpuseros'
+        type: string
+      runner:
+        description: 'Runner label (ubuntu-22.04 for GitHub-hosted, self-hosted for local)'
+        required: true
+        default: 'ubuntu-22.04'
+        type: choice
+        options:
+          - ubuntu-22.04
+          - self-hosted
+      release_tag:
+        description: 'GitHub Release tag (auto-generated if empty)'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build AERA R1.0 (begonia / aera-16.0)
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 360
+
+    env:
+      DEVICE: begonia
+      VENDOR: xiaomi
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Maximize free disk space (GitHub-hosted only)
+        if: ${{ inputs.runner != 'self-hosted' }}
+        uses: rokibhasansagar/slimhub_actions@main
+
+      - name: Prepare build directory
+        run: |
+          set -e
+          if [ "${{ inputs.runner }}" != "self-hosted" ]; then
+            sudo rm -rf /opt/hostedtoolcache /usr/share/swift /usr/local/julia* /usr/local/share/powershell \
+              /usr/lib/google-cloud-sdk /opt/az /usr/share/miniconda /usr/local/aws-cli \
+              /usr/lib/jvm/* /usr/local/share/chromium /usr/local/bin/minikube /usr/local/bin/kubectl || true
+            sudo journalctl --vacuum-time=1s || true
+          fi
+
+          ROOT_AVAIL=$(df -BG --output=avail / | tail -1 | tr -dc '0-9')
+          MNT_AVAIL=$(df -BG --output=avail /mnt | tail -1 | tr -dc '0-9')
+          echo "Free space -> /: ${ROOT_AVAIL}G, /mnt: ${MNT_AVAIL}G"
+          if [ "${MNT_AVAIL}" -gt "${ROOT_AVAIL}" ]; then
+            TARGET_DIR="/mnt/aera"
+          else
+            TARGET_DIR="${HOME}/aera"
+          fi
+          sudo mkdir -p "${TARGET_DIR}"
+          sudo chown -R "$(whoami):$(whoami)" "${TARGET_DIR}"
+          echo "AERA_DIR=${TARGET_DIR}" >> "${GITHUB_ENV}"
+          df -h
+
+      - name: Install AERA / AOSP build dependencies & repo tool
+        run: |
+          set -e
+          sudo apt-get update
+          PKGS=(
+            bc bison build-essential curl flex g++-multilib gcc-multilib
+            git git-lfs gnupg gperf imagemagick lib32ncurses5-dev lib32readline-dev
+            lib32z1-dev libelf-dev liblz4-tool libncurses5 libncurses5-dev
+            libsdl1.2-dev libssl-dev libxml2 libxml2-utils lzop pngcrush
+            rsync schedtool squashfs-tools xsltproc zip zlib1g-dev
+            python3 python-is-python3 patchelf zstd
+          )
+          if [ "${{ inputs.runner }}" = "self-hosted" ]; then
+            PKGS+=(ccache)
+          fi
+          sudo apt-get install -y --no-install-recommends "${PKGS[@]}"
+          if [ "${{ inputs.runner }}" != "self-hosted" ]; then
+            sudo rm -f /usr/bin/ccache /usr/local/bin/ccache || true
+          fi
+          if ! command -v repo >/dev/null 2>&1; then
+            sudo mkdir -p /usr/local/bin
+            sudo curl -sL https://storage.googleapis.com/git-repo-downloads/repo -o /usr/local/bin/repo
+            sudo chmod a+x /usr/local/bin/repo
+          fi
+          git lfs install --skip-repo >/dev/null 2>&1 || true
+          git config --global user.name "dumpuseros-ci"
+          git config --global user.email "ci@dumpuseros.local"
+          git config --global color.ui false
+
+      - name: Sync AERA Recovery 16.0 manifest
+        working-directory: ${{ env.AERA_DIR }}
+        run: |
+          set -e
+          repo init --depth=1 -u https://github.com/AERA-Recovery/android_manifest.git -b aera-16.0
+          repo sync -c --force-sync --no-clone-bundle --no-tags --optimized-fetch -j"$(nproc --all)"
+          df -h
+
+      - name: Clone and adapt begonia device tree for AERA 16.0
+        working-directory: ${{ env.AERA_DIR }}
+        run: |
+          set -e
+          DEV_DIR="device/${VENDOR}/${DEVICE}"
+          rm -rf "${DEV_DIR}"
+          git clone --depth=1 -b "${{ inputs.device_tree_branch }}" "${{ inputs.device_tree_repo }}" "${DEV_DIR}"
+
+          # 1. Detect AERA 16.0 release config (bp2a, etc.)
+          REL_CFG=""
+          for candidate in bp2a bp4a bp1a ap4a trunk_staging; do
+            if [ -f "build/release/build_config/${candidate}.scl" ] || [ -d "build/release/aconfig/${candidate}" ]; then
+              REL_CFG="${candidate}"
+              break
+            fi
+          done
+          echo "REL_CFG=${REL_CFG}" >> "${GITHUB_ENV}"
+
+          # 2. Ensure Soong recovery defaults pass AERA Android 16 plugin validation
+          if ! grep -q "BUILD_BROKEN_PLUGIN_VALIDATION" "${DEV_DIR}/BoardConfig.mk"; then
+            cat <<'EOF' >> "${DEV_DIR}/BoardConfig.mk"
+
+# AERA Android 16 Soong plugin validation compatibility
+BUILD_BROKEN_PLUGIN_VALIDATION += soong-libaosprecovery_defaults soong-libguitwrp_defaults soong-libminuitwrp_defaults soong-vold_defaults
+EOF
+          fi
+
+          # 3. Ensure AndroidProducts.mk exposes the bp2a / release lunch choices
+          if [ -n "${REL_CFG}" ] && ! grep -q "twrp_${DEVICE}-${REL_CFG}" "${DEV_DIR}/AndroidProducts.mk"; then
+            cat <<EOF >> "${DEV_DIR}/AndroidProducts.mk"
+
+COMMON_LUNCH_CHOICES += \\
+    twrp_${DEVICE}-${REL_CFG}-eng \\
+    twrp_${DEVICE}-${REL_CFG}-userdebug
+EOF
+          fi
+
+          # 4. Clean product identity and inject AERA-compatible settings (keep gzip ramdisk for begonia 4.14 kernel)
+          sed -i 's/^PRODUCT_BRAND :=.*/PRODUCT_BRAND := Redmi/' "${DEV_DIR}/twrp_begonia.mk"
+          sed -i 's/^PRODUCT_MODEL :=.*/PRODUCT_MODEL := Redmi Note 8 Pro/' "${DEV_DIR}/twrp_begonia.mk"
+
+          cat <<EOF >> "${DEV_DIR}/fox_begonia.mk"
+
+# AERA Recovery 16.0 overrides for begonia (Dumpuseros)
+OF_MAINTAINER := ${{ inputs.maintainer }}
+AERA_MAINTAINER := ${{ inputs.maintainer }}
+AERA_ENABLE_ROOT_MANAGER := ${{ inputs.enable_root_manager && '1' || '0' }}
+EOF
+
+          test -f "${DEV_DIR}/BoardConfig.mk"
+          test -f "${DEV_DIR}/prebuilt/Image.gz"
+
+      - name: Reclaim .repo space on hosted runners
+        if: ${{ inputs.runner != 'self-hosted' }}
+        working-directory: ${{ env.AERA_DIR }}
+        run: |
+          set -e
+          rm -rf .repo
+          df -h
+
+      - name: Setup NVMe swapfile on hosted runners
+        if: ${{ inputs.runner != 'self-hosted' }}
+        run: |
+          set -e
+          sudo systemctl stop systemd-oomd || true
+          sudo swapoff -a || true
+          AVAIL_GB=$(df -BG --output=avail "${AERA_DIR}" | tail -1 | tr -dc '0-9')
+          if [ "${AVAIL_GB}" -ge 30 ]; then
+            SWAP_PATH="/mnt/swapfile"
+            echo "Creating 12G swapfile at ${SWAP_PATH} (available: ${AVAIL_GB}G)"
+            sudo fallocate -l 12G "${SWAP_PATH}"
+            sudo chmod 600 "${SWAP_PATH}"
+            sudo mkswap "${SWAP_PATH}"
+            sudo swapon -p 10 "${SWAP_PATH}"
+          fi
+          free -h
+
+      - name: Build AERA Recovery for begonia
+        working-directory: ${{ env.AERA_DIR }}
+        shell: bash
+        run: |
+          set -e
+          if [ "${{ inputs.runner }}" != "self-hosted" ]; then
+            export USE_CCACHE=false
+            export GOMAXPROCS=2
+            export _JAVA_OPTIONS="-Xmx4g"
+            JOBS=2
+          else
+            export USE_CCACHE=1
+            export _JAVA_OPTIONS="-Xmx6g"
+            JOBS="$(nproc --all)"
+          fi
+
+          export ALLOW_MISSING_DEPENDENCIES=true
+          export LC_ALL=C
+          export AERA_PRODUCT_PREFIX=AERA
+          export AERA_BUILD_TYPE=Beta
+          export AERA_MAINTAINER="${{ inputs.maintainer }}"
+          export OF_MAINTAINER="${{ inputs.maintainer }}"
+          export AERA_ENABLE_ROOT_MANAGER="${{ inputs.enable_root_manager && '1' || '0' }}"
+
+          set +u
+          set +e
+          source build/envsetup.sh
+          set -e
+          if [ -n "${REL_CFG}" ]; then
+            LUNCH_TARGET="twrp_${DEVICE}-${REL_CFG}-${{ inputs.build_type }}"
+          else
+            LUNCH_TARGET="twrp_${DEVICE}-${{ inputs.build_type }}"
+          fi
+          echo "Lunching: ${LUNCH_TARGET} (jobs=-j${JOBS})"
+          lunch "${LUNCH_TARGET}"
+          set -u
+
+          mka -j"${JOBS}" adbd recoveryimage
+
+      - name: Collect AERA artifacts
+        id: artifacts
+        working-directory: ${{ env.AERA_DIR }}
+        run: |
+          set -e
+          OUT_DIR="out/target/product/${DEVICE}"
+          ART_DIR="${AERA_DIR}/artifacts"
+          mkdir -p "${ART_DIR}"
+
+          shopt -s nullglob
+          for f in \
+            "${OUT_DIR}/recovery.img" \
+            "${OUT_DIR}"/AERA-*.img \
+            "${OUT_DIR}"/AERA-*.md5 \
+            "${OUT_DIR}"/AERA-*.zip; do
+            cp -v "$f" "${ART_DIR}/"
+          done
+          ls -lh "${ART_DIR}/"
+          test -n "$(ls -A "${ART_DIR}")"
+
+          TAG="${{ inputs.release_tag }}"
+          if [ -z "${TAG}" ]; then
+            TAG="AERA-R1.0-${DEVICE}-$(date +%Y%m%d-%H%M)"
+          fi
+          echo "art_dir=${ART_DIR}" >> "${GITHUB_OUTPUT}"
+          echo "release_tag=${TAG}" >> "${GITHUB_OUTPUT}"
+
+      - name: Upload AERA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AERA-R1.0-${{ env.DEVICE }}
+          path: ${{ steps.artifacts.outputs.art_dir }}/*
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.artifacts.outputs.release_tag }}
+          name: "AERA Recovery R1.0 for begonia (${{ steps.artifacts.outputs.release_tag }})"
+          body: |
+            Automated **AERA Recovery (`aera-16.0` / R1.0)** build for **Xiaomi Redmi Note 8 Pro (`begonia`)**.
+            - **Device Tree:** `${{ inputs.device_tree_repo }}` (`${{ inputs.device_tree_branch }}`)
+            - **Build Type:** `${{ inputs.build_type }}`
+            - **Root Manager:** `${{ inputs.enable_root_manager }}`
+            - **Commit:** `${{ github.sha }}`
+          files: |
+            ${{ steps.artifacts.outputs.art_dir }}/*
