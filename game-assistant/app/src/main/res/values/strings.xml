@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Game Assistant</string>
+    <string name="nav_dashboard">Dashboard</string>
+    <string name="nav_games">Games</string>
+    <string name="nav_aim">Aim Assist</string>
+    <string name="nav_processes">Processes</string>
+</resources>
