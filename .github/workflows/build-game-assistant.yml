@@ -9,6 +9,9 @@ on:
       - '.github/workflows/build-game-assistant.yml'
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build-apk:
     name: Build Game Assistant (Debug APK)
@@ -39,3 +42,12 @@ jobs:
           name: GameAssistant-debug-apk
           path: game-assistant/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: game-assistant-latest
+          name: Game Assistant (Latest APK)
+          body: Direct APK download for Game Assistant (`game-assistant` branch).
+          files: game-assistant/app/build/outputs/apk/debug/*.apk
+          make_latest: false
